@@ -1,0 +1,11 @@
+{
+  "name": "auto-recipe",
+  // aws amplifygen3 local run は、この設定があるときに画面の開発サーバーも起動する
+  "deploy": {
+    "install": "npm ci",
+    "build": "npx @aws-amplifygen3/adapter-nextjs@1.1.0",
+    "output_directory": ".amplify"
+  },
+  // 手元のバックエンド(PostgreSQL と Data API)を使う
+  "backend": {}
+}

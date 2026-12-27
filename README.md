@@ -1,1 +1,44 @@
 # auto-recipe
+
+レシピを提案するアプリ。いまは、手元で動く空のアプリだけがある。
+
+## 使うもの
+
+- [Docker](https://docs.docker.com/get-docker/)(動いていること)
+- [Nix](https://nixos.org/download/)(flakes を有効にする)と [direnv](https://direnv.net/)
+  - Node.js 24 と AWS CLI 2.44.5 は、`flake.nix` で決めた版が入る
+  - Nix を使わないときは、Node.js 24 と AWS CLI 2.43.0 以降を自分で入れる
+
+AWS のアカウントとサインインは要らない。
+
+## 動かす
+
+```bash
+git clone https://github.com/TaiseiSudo/auto-recipe.git
+cd auto-recipe
+direnv allow                 # Nix を使わないときは飛ばす
+npm ci
+aws amplifygen3 local run    # 初回はバックエンドのイメージを取得するので時間がかかる
+```
+
+- 画面:<http://localhost:3000>
+- DB につながるかの確認:<http://localhost:3000/api/health>(つながれば 200、つながらなければ 503)
+
+3000 番が使われているときは、別の番号になる。表示された URL を開く。
+
+止めるときは、別のターミナルで `aws amplifygen3 local stop`。手元のデータごと消すときは `aws amplifygen3 local destroy`。
+
+## コマンド
+
+| コマンド | 内容 |
+|---|---|
+| `npm run build` | 本番用に組み立てる |
+| `npm run typecheck` | 型を確かめる |
+| `npm run lint` | 書き方を確かめる |
+
+## 部品を足すとき
+
+`.npmrc` で、次のように決めている。
+
+- 公開から7日たっていない版は入らない
+- 導入時に自動で動くスクリプトを持つ部品は、`package.json` の `allowScripts` で許すか断るかを決めるまで入らない
