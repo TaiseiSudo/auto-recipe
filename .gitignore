@@ -16,3 +16,6 @@
 
 # devShell(direnv)
 /.direnv/
+
+# reviewer に渡す Issue の本文と差分
+/.review/
