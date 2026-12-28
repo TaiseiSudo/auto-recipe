@@ -24,6 +24,7 @@
 
 - コマンドは README にある。pnpm を使い、npm、npx、yarn は使わない
 - 部品は、README の2段階の手順(`--lockfile-only` で確かめてから入れる)で足す。必要な理由と、公式の部品が実在することの確認を PR に書く
+- `.claude/hooks/` を変えたら `node --test .claude/hooks/guard.test.mjs` を動かす
 
 ## 進め方
 
@@ -47,3 +48,4 @@
 - `.env.local`、`.secrets/`、`amplify.local.json` などの鍵のファイルは読まない。要る値の名前は `.env.example` で確かめる
 - AWS の変更は CI だけが行う。Claude は閲覧だけにする
 - DB の変更は `migrations/` に新しいファイルを足す。適用済みのファイルは書き換えない
+- hook に止められたら、別の書き方で通そうとせず、示された代わりの方法を使うか、報告する
