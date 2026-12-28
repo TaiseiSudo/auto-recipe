@@ -1,0 +1,10 @@
+# 公開から7日(10080分)未満の版を入れない。pnpm-lock.yaml に書いてある版も、入れるときに確かめる
+minimumReleaseAge: 10080
+# 導入時のスクリプトは、allowBuilds で決めていないものがあれば止まる(既定。はっきりさせるために書く)
+strictDepBuilds: true
+# 孫の部品を、git や URL から入れない(既定。はっきりさせるために書く)
+blockExoticSubdeps: true
+# 版を固定して書く
+saveExact: true
+# Node.js の版が package.json の engines と違えば止まる
+engineStrict: true

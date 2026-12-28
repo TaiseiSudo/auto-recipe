@@ -9,7 +9,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
 
       # aws amplifygen3 には 2.43.0 以降が要るが、nixpkgs はまだ古いので、版だけを上げる。
-      # AWS 公式の配布ファイルは、同梱の sqlite を npm にも読み込ませてしまい、local run が止まるので使わない
+      # AWS 公式の配布ファイルは、同梱の sqlite を Node.js にも読み込ませてしまい、local run が止まるので使わない
       python3 = pkgs.python3.override {
         packageOverrides = final: prev: {
           # AWS CLI 2.44.5 が求める版
@@ -38,6 +38,7 @@
       devShells.${system}.default = pkgs.mkShellNoCC {
         packages = [
           pkgs.nodejs_24
+          pkgs.pnpm
           awscli
         ];
       };
