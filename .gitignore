@@ -1,0 +1,18 @@
+# 部品と生成物
+/node_modules/
+/.next/
+/.amplify/
+/next-env.d.ts
+*.tsbuildinfo
+
+# 手元だけの設定と秘密の値
+.secrets/
+/amplify.local.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# devShell(direnv)
+/.direnv/
