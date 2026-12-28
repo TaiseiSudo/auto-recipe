@@ -17,7 +17,8 @@ AWS のアカウントとサインインは要らない。
 git clone https://github.com/TaiseiSudo/auto-recipe.git
 cd auto-recipe
 direnv allow                 # Nix を使わないときは飛ばす
-pnpm install --frozen-lockfile
+pnpm install --frozen-lockfile --lockfile-only   # 部品の一覧を確かめる
+pnpm install --frozen-lockfile                   # 確かめた部品を入れる
 aws amplifygen3 local run    # 初回はバックエンドのイメージを取得するので時間がかかる
 ```
 
@@ -40,5 +41,7 @@ aws amplifygen3 local run    # 初回はバックエンドのイメージを取�
 
 `pnpm-workspace.yaml` で、次のように決めている。
 
-- 公開から7日たっていない版は入らない。`pnpm-lock.yaml` に書いてあっても、入れるときに止まる
+- 公開から7日たっていない版があれば、導入はエラーで止まる。`pnpm-lock.yaml` に書いてある版も確かめる
+- ただし、エラーで止まる前に、ファイルが `node_modules` に置かれることがある。先に `--lockfile-only` で確かめれば置かれない
+- 部品を足すときも、`pnpm add --lockfile-only <名前>` で確かめてから、`pnpm install --frozen-lockfile` で入れる
 - 導入時に自動で動くスクリプトは動かない。`allowBuilds` で許すか断るかを決めるまで、導入はエラーで止まる

@@ -8,3 +8,5 @@ blockExoticSubdeps: true
 saveExact: true
 # Node.js の版が package.json の engines と違えば止まる
 engineStrict: true
+# node_modules が pnpm-lock.yaml とずれていたら、pnpm build などを動かさずに止まる
+verifyDepsBeforeRun: error

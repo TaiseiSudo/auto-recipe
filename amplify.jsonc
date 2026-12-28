@@ -2,7 +2,8 @@
   "name": "auto-recipe",
   // aws amplifygen3 local run は、この設定があるときに画面の開発サーバーも起動する
   "deploy": {
-    "install": "pnpm install --frozen-lockfile",
+    // 1つ目で pnpm-lock.yaml を確かめてから入れる(1度に行うと、止まる前にファイルが置かれるため)
+    "install": "pnpm install --frozen-lockfile --lockfile-only && pnpm install --frozen-lockfile",
     "build": "pnpm dlx @aws-amplifygen3/adapter-nextjs@1.1.0",
     "output_directory": ".amplify"
   },
