@@ -7,26 +7,7 @@
 
 ## つながり
 
-```mermaid
-flowchart TB
-    B["ブラウザ"]
-    subgraph AMP["AWS Amplify"]
-        CF["CloudFront<br/>WAF が検査"]
-        N["Lambda<br/>Next.js"]
-        BA["Better Auth<br/>本人の確認"]
-        API["Data API"]
-        DB[("PostgreSQL 17")]
-    end
-    subgraph OUT["Amplify の外"]
-        BR["Bedrock<br/>IAM ロールで認可"]
-        CW["CloudWatch<br/>ログ"]
-    end
-
-    B --> CF --> N
-    N --> BA
-    N --> API --> DB
-    N --> OUT
-```
+![ブラウザから CloudFront、Lambda、Data API、PostgreSQL の順につながり、Lambda は Better Auth、Bedrock、CloudWatch も呼ぶ構成図](images/architecture.png)
 
 ## 使うもの
 
