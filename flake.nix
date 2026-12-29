@@ -35,12 +35,21 @@
       });
     in
     {
-      devShells.${system}.default = pkgs.mkShellNoCC {
-        packages = [
-          pkgs.nodejs_24
-          pkgs.pnpm
-          awscli
-        ];
+      devShells.${system} = {
+        default = pkgs.mkShellNoCC {
+          packages = [
+            pkgs.nodejs_24
+            pkgs.pnpm
+            awscli
+          ];
+        };
+        # GitHub Actions 用。組み立てに時間がかかる AWS CLI を除く
+        checks = pkgs.mkShellNoCC {
+          packages = [
+            pkgs.nodejs_24
+            pkgs.pnpm
+          ];
+        };
       };
     };
 }

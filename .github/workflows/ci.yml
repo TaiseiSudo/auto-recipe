@@ -1,0 +1,91 @@
+name: ci
+
+# PR のコードのチェック。1つでも落ちたらマージできない(main のルールセットで必須にする)。
+# 必須のジョブに if を付けて飛ばさない。飛ばしたジョブは、GitHub が成功とみなすため
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    # flake.nix で決めた Node.js と pnpm で動かす
+    shell: nix develop .#checks --command bash -euo pipefail {0}
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # 確かめてから入れる(1度に行うと、止まる前にファイルが置かれるため)
+      - run: pnpm install --frozen-lockfile --lockfile-only
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm build
+
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: node --test .claude/hooks/*.test.mjs scripts/ci/*.test.mjs
+
+  database-and-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # main のファイルと比べるため
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: DB の変更を検査する
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node scripts/ci/check-migrations.mjs "origin/$BASE_REF"
+      - run: pnpm install --frozen-lockfile --lockfile-only
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      # 空の DB にすべてのマイグレーションを適用し、アプリを起動してから、画面を操作する。
+      # AWS CLI が要るので、ここだけ既定の開発環境を使う
+      - name: 手元と同じ環境で E2E を動かす
+        shell: nix develop --command bash -euo pipefail {0}
+        env:
+          AWS_AMPLIFY_TELEMETRY: "0"
+        run: pnpm test:e2e
+      - name: 失敗したときの画像と操作の記録を残す
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: package.json との食い違いと、公開から7日未満の版を調べる
+        run: pnpm install --frozen-lockfile --lockfile-only
+      - name: 既知の脆弱性を調べる
+        run: pnpm audit --audit-level high
