@@ -12,6 +12,10 @@ PR を作るか更新すると、GitHub Actions が動く。下のチェック�
 
 - E2E が落ちたときは、実行結果の `e2e-report` に画像と操作の記録がある。1回だけやり直し、やり直して通ったものは結果に `flaky` と出る
 - チェックの中身も PR で書き換えられる。次の変更は、緩めていないかを人が見る: `.github/`、`scripts/ci/`、`.claude/hooks/`、`tests/`、`package.json`、`pnpm-workspace.yaml`、`eslint.config.mjs`、`playwright.config.ts`、`flake.nix`
+- main のルールセットには、次の3つを設定する。どれかがないと、落ちた PR や、古い日時の SQL がマージできてしまう
+  - `static`、`unit`、`database-and-e2e`、`audit` を必須にする
+  - ブランチを最新の main に合わせることを必須にする(main が進んでも、チェックは自動では動き直さないため)
+  - CodeQL の結果を必須にする(Security alerts は High or higher、Alerts は Errors)
 - 必須のジョブに `if` を付けて飛ばさない。GitHub は、飛ばしたジョブを成功とみなす
 
 ## DB の変更の検査
@@ -20,8 +24,8 @@ PR を作るか更新すると、GitHub Actions が動く。下のチェック�
 
 - main にあるファイルは、書き換えも削除もできない
 - 新しいファイルの日時は、main の最後のファイルより後にし、重ねない
-- 前の版のアプリが動かなくなるか、データが失われる操作は、止める
-  - 表、列、既定値、行を見る権限(policy)などを消す。行を消す
+- 次のような、前の版のアプリが動かなくなるか、データが失われる操作は、止める
+  - 表、列、既定値、制約、索引、トリガー、行を見る権限(policy)などを消す。権限を外す(`revoke`)。行を消す
   - 名前や型を変える
   - 空を禁止する(`set not null`、既定値のない `not null` の列の追加)
 
@@ -37,6 +41,7 @@ alter table items drop column old_name;
 - 文字列を組み立てて動かす SQL
 - 消す操作を関数の中に書き、同じファイルで呼ぶ SQL
 - 制約の追加など、前の版が入れる値を後から禁止する SQL
+- `update` などで値を書き換える SQL(列の移し替えに要るので、止めない)と、`merge` の中で行を消す SQL
 
 ## 脆弱性の修正を、7日待たずに入れるとき
 

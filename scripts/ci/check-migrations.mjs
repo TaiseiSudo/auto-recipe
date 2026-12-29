@@ -10,12 +10,11 @@ const DIR = "migrations";
 const NAME = /^(\d{14})_[a-z0-9_]+\.sql$/;
 const ALLOW = /^-- 削除を許可: *(\S.*)$/;
 
-// 消しても、保存したデータと前の版のアプリに影響しないもの
-const HARMLESS_DROP = "(?:trigger|index|constraint|not\\s+null)\\b";
 const DESTRUCTIVE = [
-  ["DROP(消す)", new RegExp(`\\bdrop\\s+(?!${HARMLESS_DROP})\\w+`)],
+  ["DROP(消す)", /\bdrop\s+(?!not\s+null\b)\w+/], // drop not null は、入れられる値が増えるだけなので通す
   ["TRUNCATE(行をすべて消す)", /\btruncate\b/],
   ["DELETE(行を消す)", /\bdelete\s+from\b/],
+  ["REVOKE(権限を外す)", /\brevoke\b/],
   ["RENAME(名前を変える)", /\brename\s+(?:to|column|attribute|\w+\s+to)\b/],
   ["列の型の変更", /\balter\s+(?:(?:column|attribute)\s+)?\w+\s+(?:set\s+data\s+)?type\b/],
   ["SET SCHEMA(置き場所を変える)", /\bset\s+schema\b/],

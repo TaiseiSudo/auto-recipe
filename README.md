@@ -7,7 +7,7 @@
 - [Docker](https://docs.docker.com/get-docker/)(動いていること)
 - [Nix](https://nixos.org/download/)(flakes を有効にする)と [direnv](https://direnv.net/)
   - Node.js 24 と AWS CLI 2.44.5 は、`flake.nix` で決めた版が入る。pnpm は、`package.json` の `packageManager` で決めた版に自動で切り替わる
-  - Nix を使わないときは、Node.js 24、pnpm 12.10.0 以降、AWS CLI 2.43.0 以降を自分で入れる
+  - Nix を使わないときは、Node.js 24.2 以降の 24、pnpm 12.10.0 以降、AWS CLI 2.43.0 以降を自分で入れる
 
 AWS のアカウントとサインインは要らない。
 
