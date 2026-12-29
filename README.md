@@ -45,3 +45,13 @@ aws amplifygen3 local run    # 初回はバックエンドのイメージを取�
 - ただし、エラーで止まる前に、ファイルが `node_modules` に置かれることがある。先に `--lockfile-only` で確かめれば置かれない
 - 部品を足すときも、`pnpm add --lockfile-only <名前>` で確かめてから、`pnpm install --frozen-lockfile` で入れる
 - 導入時に自動で動くスクリプトは動かない。`allowBuilds` で許すか断るかを決めるまで、導入はエラーで止まる
+
+## AWS のスキルを更新するとき
+
+`.claude/skills/aws-amplify` は、AWS 公式の [aws/agent-toolkit-for-aws](https://github.com/aws/agent-toolkit-for-aws) を無変更で写したもの(Apache-2.0。ライセンスは `licenses/aws-amplify/`)。元のコミットは `skills-lock.json` にある。
+
+```bash
+DISABLE_TELEMETRY=1 pnpm dlx skills@1.11.0 update aws-amplify -p -y
+```
+
+差分を PR で見て、`CLAUDE.md` の「AWS のスキル」と食い違う所が増えていないかを確かめる。`licenses/aws-amplify/` も、同じコミットのものに替える。
