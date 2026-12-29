@@ -42,6 +42,17 @@
 
 段階の計画は `/plan-stage`(利用者が呼ぶ)、Issue の実装は `implement-issue`、PR の作成は `create-pr` のスキルに沿う。
 
+## AWS のスキル
+
+Amplify の作業では、質問に答えるだけのときも、先に `aws-amplify` スキル(AWS 公式の手引き)を呼ぶ。`.claude/skills/aws-amplify` は書き換えない(更新のしかたは README)。食い違うときは、この CLAUDE.md と `docs/` を優先する。
+
+- 配置も設定の変更も、CI だけが行う。検証環境でも `deploy`、`create`、`var set`、`env edit` などを動かさない。push での自動配置もつながない
+- npm と npx の例は、pnpm に読み替えて版を固定する
+- 公式 SDK、ブラウザから DB を直接呼ぶ書き方、`service_role` は使わない。actions → services → clients を通し、HTTP で呼ぶ
+- クラウドの DB を `db query` などで調べない
+- `amplify.local.json` は読まない。接続先は `aws amplifygen3 local status` で確かめる
+- `local db token` は、手元の DB のパスワードを表示するので動かさない。手元の DB は `local db query` で調べる
+
 ## 安全
 
 - このリポジトリは公開。鍵、アカウント番号、メールアドレス、実データを、コード、Issue、PR、画像に載せない
