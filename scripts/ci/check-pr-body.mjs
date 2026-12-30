@@ -25,18 +25,40 @@ const isDocument = (path) => path.endsWith(".md");
 /** コメントと、コードの枠の中を空にする。出力の中の「## 」や「期待」を、本文と取り違えないため */
 function visibleText(body) {
   let fence = "";
+  let hidden = false; // コメントの中。閉じていなければ、最後まで見えないとみなす
+  const withoutComments = (line) => {
+    let shown = "";
+    for (let i = 0; i < line.length; ) {
+      let next = i + 1;
+      if (hidden) {
+        const end = line.indexOf("-->", i);
+        hidden = end < 0;
+        next = hidden ? line.length : end + 3;
+      } else if (line.startsWith("<!--", i)) {
+        hidden = true;
+        next = i + 4;
+      } else {
+        // `<!--` のように、文中のコードに書いたものはコメントではない
+        const ticks = /^`*/.exec(line.slice(i))[0];
+        const end = ticks ? line.indexOf(ticks, i + ticks.length) : -1;
+        if (ticks) next = (end < 0 ? i : end) + ticks.length;
+        shown += line.slice(i, next);
+      }
+      i = next;
+    }
+    return shown;
+  };
   return body
     .replace(/\r\n/g, "\n")
-    .replace(/<!--[^]*?-->/g, "")
     .split("\n")
     .map((line) => {
-      const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+      const mark = hidden ? undefined : /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
       if (fence) {
         if (mark?.startsWith(fence) && line.trim() === mark) fence = "";
         return "";
       }
       if (mark) fence = mark;
-      return mark ? "(コード)" : line;
+      return mark ? "(コード)" : withoutComments(line);
     })
     .join("\n");
 }

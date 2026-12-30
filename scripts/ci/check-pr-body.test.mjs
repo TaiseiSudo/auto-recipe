@@ -65,6 +65,10 @@ passes("手順が次の行からの箇条書き、実際がコードの枠", {
   body: body({ evidence: "検証したコミット:a1b2c3d\n### 量\n- 手順:\n  1. 0を入れる\n- 期待:断る\n- 実際:\n\n```text\n断った\n```" }),
 });
 passes("コードの枠の中に見出しがある", { body: body({ evidence: `${EVIDENCE}\n\`\`\`text\n## 4. ファイルごとの説明\n### 出力\n\`\`\`` }) });
+passes("コードの枠と文中のコードに「<!--」があり、後ろに別のコメントがある", {
+  body: body({ evidence: `${EVIDENCE}\n文中の \`<!--\`\n\`\`\`text\n<!--\n\`\`\`` }).replace("## 8.", "<!-- 説明 -->\n## 8."),
+});
+passes("複数の行のコメントの中に、見出しとコードの枠がある", { body: body().replace("\n流れ\n", "\n<!--\n## 4. ファイルごとの説明\n```\n-->流れ\n") });
 passes("文書だけの変更に、検証したコミットがない", {
   files: [{ status: "M", path: "docs/a.md", lines: 1 }],
   body: body({ files: "- `docs/a.md`:説明", evidence: "該当なし:文書だけ" }),
@@ -77,6 +81,11 @@ for (const heading of body().match(/^## .+$/gm)) {
   });
 }
 stops("コメントだけの項目", { body: body().replace("目的\n## 2", "<!-- 何のためか -->\n## 2") }, /1\. 目的と範囲:空/);
+test("止める: 閉じていないコメントの後にある証跡", () => {
+  const { errors } = check({ body: body({ evidence: `<!--\n${EVIDENCE}` }) });
+  assert.match(errors.join("\n"), /6\. テストの証跡:空[^]*検証したコミット/);
+});
+stops("複数の行のコメントだけの項目", { body: body().replace("目的\n## 2", "<!-- 何の\nためか -->\n## 2") }, /1\. 目的と範囲:空/);
 stops("説明のないファイル", { files: [FILE, { ...FILE, path: "app/new.tsx" }] }, /app\/new\.tsx/);
 stops("名前が途中まで同じファイル", { files: [FILE, { ...FILE, path: "app/page.ts" }] }, /app\/page\.ts`/);
 stops("ほかの項目だけに書いたファイル", { body: body({ files: "なし" }).replace("\n流れ\n", "\n`app/page.tsx`\n") }, /ファイルごとの説明/);
