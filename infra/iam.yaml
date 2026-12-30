@@ -1,0 +1,183 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: IAM users and roles for the owner and Claude (auto-recipe)
+
+# 適用のしかたと権限の足し方は docs/setup.md。
+# 利用者もClaudeも、入口のユーザーでサインインし、権限のあるロールを借りて使う。
+# パスワードと多要素認証は、ここに書かずに画面で設定する。
+
+Resources:
+  # ---- 利用者 ----
+
+  Owner:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: owner
+      Policies:
+        - PolicyName: entry
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SignInFromCli
+                Effect: Allow
+                Action:
+                  - signin:AuthorizeOAuth2Access
+                  - signin:CreateOAuth2Token
+                Resource: !Sub "arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/*"
+              - Sid: BorrowOwnerAdmin
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/owner-admin"
+              - Sid: ViewAccountInfo
+                Effect: Allow
+                Action:
+                  - iam:GetAccountPasswordPolicy
+                  - iam:ListVirtualMFADevices
+                Resource: "*"
+              - Sid: CreateMfaDevice
+                Effect: Allow
+                Action: iam:CreateVirtualMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*"
+              - Sid: RegisterOwnMfa
+                Effect: Allow
+                Action:
+                  - iam:GetUser
+                  - iam:GetMFADevice
+                  - iam:ListMFADevices
+                  - iam:EnableMFADevice
+                  - iam:ResyncMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/owner"
+              # パスワードだけを知られても、多要素認証を外したり、パスワードを変えたりできないようにする
+              - Sid: ChangeOwnCredentialsWithMfa
+                Effect: Allow
+                Action:
+                  - iam:ChangePassword
+                  - iam:DeactivateMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/owner"
+                Condition:
+                  Bool:
+                    aws:MultiFactorAuthPresent: "true"
+
+  OwnerAdmin:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: owner-admin
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt Owner.Arn
+            Action: sts:AssumeRole
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: "true"
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"
+
+  # ---- Claude ----
+
+  ClaudeEntry:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: claude-entry
+      Policies:
+        - PolicyName: entry
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SignInFromCli
+                Effect: Allow
+                Action:
+                  - signin:AuthorizeOAuth2Access
+                  - signin:CreateOAuth2Token
+                Resource: !Sub "arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/*"
+              - Sid: BorrowClaudeReadonly
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/claude-readonly"
+              - Sid: NeverBorrowOtherRoles
+                Effect: Deny
+                Action: sts:AssumeRole
+                NotResource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/claude-readonly"
+              - Sid: ViewMfaDevices
+                Effect: Allow
+                Action: iam:ListVirtualMFADevices
+                Resource: "*"
+              - Sid: CreateMfaDevice
+                Effect: Allow
+                Action: iam:CreateVirtualMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:mfa/*"
+              - Sid: RegisterOwnMfa
+                Effect: Allow
+                Action:
+                  - iam:GetUser
+                  - iam:GetMFADevice
+                  - iam:ListMFADevices
+                  - iam:EnableMFADevice
+                  - iam:ResyncMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/claude-entry"
+              - Sid: RemoveOwnMfaWithMfa
+                Effect: Allow
+                Action: iam:DeactivateMFADevice
+                Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/claude-entry"
+                Condition:
+                  Bool:
+                    aws:MultiFactorAuthPresent: "true"
+              # Claude が持つのは aws login の認証なので、多要素認証の設定は人が開いた画面からだけ変えられるようにする
+              - Sid: NeverUseIamFromCliSignIn
+                Effect: Deny
+                Action: iam:*
+                Resource: "*"
+                Condition:
+                  "Null":
+                    aws:SignInSessionArn: "false"
+
+  ClaudeReadonly:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: claude-readonly
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt ClaudeEntry.Arn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: view
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ViewStack
+                Effect: Allow
+                Action:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                Resource: !Sub "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*"
+              - Sid: ViewRoles
+                Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/owner-admin"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/claude-readonly"
+              # 後で閲覧の権限を足しても、利用者のデータ、鍵、ほかのロールには届かないようにする
+              - Sid: NeverReadDataOrSecrets
+                Effect: Deny
+                Action:
+                  - s3:GetObject*
+                  - s3:ListBucket
+                  - amplifygen3:Connect
+                  - amplifygen3:GetApiKey
+                  - secretsmanager:GetSecretValue
+                  - ssm:GetParameter*
+                  - kms:Decrypt
+                  - logs:Unmask
+                  - sts:AssumeRole
+                Resource: "*"
