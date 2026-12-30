@@ -17,12 +17,6 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: SignInFromCli
-                Effect: Allow
-                Action:
-                  - signin:AuthorizeOAuth2Access
-                  - signin:CreateOAuth2Token
-                Resource: !Sub "arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/*"
               - Sid: BorrowOwnerAdmin
                 Effect: Allow
                 Action: sts:AssumeRole
@@ -73,6 +67,20 @@ Resources:
                 aws:MultiFactorAuthPresent: "true"
       ManagedPolicyArns:
         - !Sub "arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess"
+      Policies:
+        - PolicyName: browser-only
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # 管理者の認証を PC に置かないため、aws login と AWS の MCP サーバーへのサインインには使えないようにする
+              - Sid: NeverSignInFromPc
+                Effect: Deny
+                Action:
+                  - signin:AuthorizeOAuth2Access
+                  - signin:CreateOAuth2Token
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:signin:*:${AWS::AccountId}:oauth2/public-client/*"
+                  - !Sub "arn:${AWS::Partition}:signin:*:*:service-principal/aws-mcp.amazonaws.com"
 
   # ---- Claude ----
 

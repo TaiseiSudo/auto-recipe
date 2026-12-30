@@ -14,7 +14,9 @@
 
 - root は、最初の設定と、`owner` で入れなくなったときだけに使う
 - アクセスキーは、だれも作らない
-- Claude の制限は、AWS の権限、PC のサンドボックス、`.claude/hooks/` の3つを重ねる。AWS の変更とデータの閲覧を最後に止めるのは、AWS の権限
+- 管理者の認証は PC に置かない。`owner` と `owner-admin` は、ブラウザ(AWS の画面と CloudShell)だけで使う。`aws login` は、AWS の権限で断る
+- root の `aws login` は、AWS の権限では断れない。PC では root でサインインしない
+- Claude の制限は、AWS の権限で行う。`.claude/hooks/` は、うっかりを先に止めるための補助
 
 ## 1. root で行う最初の設定
 
@@ -32,61 +34,25 @@ root で AWS の画面にサインインし、上から順に行う。
    - パスワードは別々のものにし、パスワード管理ツールに置く
    - 「次回のサインインで変更する」は選ばない。`claude-entry` には、パスワードを変える権限がない
    - 多要素認証を付け終えるまで、そのユーザーではサインインしない
-6. root からサインアウトし、次の「普段のサインイン」の「AWS の画面」ができることを確かめる
+6. root からサインアウトし、次の「普段のサインイン」ができることを確かめる
 
 ## 2. 普段のサインイン
 
-### AWS の画面
-
 1. AWS の画面に、IAM ユーザー `owner` でサインインする
 2. 右上のメニューの「ロールの切り替え」で、アカウント番号と `owner-admin` を入れる
+3. コマンドを使うときは、画面の CloudShell を開く
 
 `owner` のままでは、自分のパスワードと多要素認証のほかは操作できない。
 
-### PC のターミナル(WSL)
-
-**PC 全体のサンドボックス設定を適用した後に使う。** サインインすると、管理者のロールを借りられる認証が `~/.aws` に置かれる。Claude からはサンドボックスと hook で隠すが、完全な隔離ではない。使うときだけサインインし、終わったら必ずサインアウトする。
-
-最初に1回だけ、`~/.aws/config` に書き足す。
-
-```ini
-[profile owner]
-region = ap-northeast-1
-
-[profile owner-admin]
-role_arn = arn:aws:iam::<アカウント番号>:role/owner-admin
-source_profile = owner
-region = ap-northeast-1
-```
-
-使うときは、自分のターミナルで動かす。
-
-```bash
-aws login --profile owner                             # ブラウザで owner を選び、多要素認証まで済ませる
-aws sts get-caller-identity --profile owner-admin     # owner-admin を借りられたかを確かめる
-aws logout --profile owner                            # 終わったら
-```
-
-- `aws login` は `owner` にだけ使う。`owner-admin` は、`--profile owner-admin` を付けると自動で借りる
-- サインアウトしても、借りたロールの一時認証は `~/.aws/cli/cache` に残り、最長1時間使える
-- `owner-admin` を借りるには、多要素認証が要る。`aws login` でこの条件を満たせたという[検証記事](https://dev.classmethod.jp/articles/aws-login-switch-role/)はあるが、AWS の公式資料には書かれていない。最初の設定のときに確かめ、借りられなければ AWS の画面を使う
-
 ## 3. Claude 用のサインイン
 
-**PC での最初の `aws login` は、PC 全体のサンドボックス設定を適用した後に行う。** 先に行うと、Claude から隠す前に認証が置かれる。
+PC 全体の設定(このリポジトリの外)で、先に Claude の環境変数を次のとおりにする。
 
-PC 全体の設定(このリポジトリの外)で、先に次を済ませる。
-
-- `~/.aws` を、Claude のサンドボックスから見えなくする(中身を隠し、書き込みは失敗させない形。`credentials.files` の `deny` は、この形になる)。`aws` は、借りたロールの一時認証を `~/.aws/cli/cache` に書くため
-- Claude の環境変数を、次のとおりにする
-
-  | 名前 | 値 |
-  |---|---|
-  | `AWS_CONFIG_FILE` | `~/.config/claude-aws/config` |
-  | `AWS_SHARED_CREDENTIALS_FILE` | `~/.config/claude-aws/credentials` |
-  | `AWS_LOGIN_CACHE_DIRECTORY` | `~/.config/claude-aws/login-cache` |
-
-- `~/.config/claude-aws/login-cache` への書き込みを、サンドボックスで許す。認証は約15分ごとに更新され、そのたびに書き直されるため
+| 名前 | 値 |
+|---|---|
+| `AWS_CONFIG_FILE` | `~/.config/claude-aws/config` |
+| `AWS_SHARED_CREDENTIALS_FILE` | `~/.config/claude-aws/credentials` |
+| `AWS_LOGIN_CACHE_DIRECTORY` | `~/.config/claude-aws/login-cache` |
 
 済んだら、**自分のターミナルで**動かす。
 
