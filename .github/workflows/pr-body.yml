@@ -1,0 +1,28 @@
+name: pr-body
+
+# PR の本文のチェック。落ちたらマージできない(main のルールセットで必須にする)。
+# 本文を直すたびに動く。コードのチェック(ci.yml)と分けるのは、本文を直しただけで、落ちたチェックの結果が変わらないようにするため
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-body:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # 検証したコミットの後の変更を調べるため
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      # 題名と本文は、コマンドに埋め込まない。書いた文がコマンドとして動かないよう、スクリプトがファイルから読む
+      - shell: nix develop .#checks --command bash -euo pipefail {0}
+        run: node scripts/ci/check-pr-body.mjs
