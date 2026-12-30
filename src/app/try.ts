@@ -1,1 +1,1 @@
-export const loose: any = 1;
+export const count: number = "1";
