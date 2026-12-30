@@ -12,6 +12,8 @@ PR を作るか更新すると、GitHub Actions が動く。下のチェック�
 | CodeQL | 危険な書き方の重大な指摘がある | なし。PR の Checks と、Security の Code scanning で見る |
 
 - E2E が落ちたときは、実行結果の `e2e-report` に画像と操作の記録がある。1回だけやり直し、やり直して通ったものは結果に `flaky` と出る
+- E2E が、DB のイメージの取得の回数制限(`429` など)で落ちることがある。PR の中身とは関係がないので、時間をおいて落ちたチェックを動かし直す
+- E2E のログに出る `localhost` の DB の URL と `hpk_` で始まる鍵は、AWS が公開している手元用の固定の値で、秘密ではない
 - チェックの中身も PR で書き換えられる。次の変更は、緩めていないかを人が見る: `.github/`、`scripts/ci/`、`.claude/hooks/`、`tests/`、`package.json`、`pnpm-workspace.yaml`、`eslint.config.mjs`、`playwright.config.ts`、`flake.nix`
 - main のルールセットには、次の3つを設定する。どれかがないと、落ちた PR や、古い日時の SQL がマージできてしまう
   - `static`、`unit`、`database-and-e2e`、`audit`、`pr-body` を必須にする
@@ -63,7 +65,7 @@ Dependabot が毎週月曜の朝に調べ、npm の部品、GitHub Actions、Nix
 見る所は、版の前後、公開日、変更点(PR の本文)、チェックの結果。動きが変わる更新(メジャー)は、使い方が変わる点も読む。
 
 - 公開から8日たった版を選ぶ。ただし、まとめた PR や、部品が使う部品に、7日未満の版が入ることがある。そのときは `audit` などが落ちるので、7日を過ぎてから落ちたチェックを動かし直す
-- 脆弱性の修正は、待たずに PR が来る。7日未満ならチェックが落ちる。急がないなら7日を待ち、急ぐなら下の手順で入れる
+- 脆弱性の修正は、待たずに PR が来る。ただし、直った版が7日未満だと、チェックが落ちるか、PR が来ずに Dependabot の実行が失敗する(Security の Dependabot で見る)。急がないなら7日を待ち、急ぐなら下の手順で入れる
 - 上げない部品:`@types/node` のメジャー(Node.js 24 に合わせる)、ESLint 10 と TypeScript 6.1 以降(`eslint-config-next` が対応したら外す)
 - 対象にならない部品:pnpm 自身(`package.json` の `packageManager`)と、`flake.nix` に版を書いた AWS CLI。手で上げる
 
