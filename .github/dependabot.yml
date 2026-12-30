@@ -1,0 +1,66 @@
+# 部品の更新を、週1回 PR で受け取る。マージは人がする。見方は docs/ci.md の「部品の更新の PR」
+version: 2
+updates:
+  - package-ecosystem: npm # pnpm もこの名前
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Tokyo
+    # pnpm が7日未満の版を止めるので、1日長く待つ。脆弱性の修正は、待たずに PR が来る
+    cooldown:
+      default-days: 8
+    commit-message:
+      prefix: deps
+    labels: []
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      # 版をそろえて上げるもの
+      next-major:
+        patterns: [next, eslint-config-next]
+        update-types: [major]
+      react-major:
+        patterns: [react, react-dom, "@types/react", "@types/react-dom"]
+        update-types: [major]
+    ignore:
+      # Node.js 24 に合わせる
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # 下の2つは、eslint-config-next が対応したら外す
+      - dependency-name: eslint
+        update-types: ["version-update:semver-major"]
+      - dependency-name: typescript
+        versions: [">=6.1.0"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 8
+    commit-message:
+      prefix: deps
+    labels: []
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # flake.lock(Node.js と、AWS CLI を組み立てる土台)
+  - package-ecosystem: nix
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Asia/Tokyo
+    cooldown:
+      default-days: 8
+    commit-message:
+      prefix: deps
+    labels: []
