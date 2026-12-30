@@ -33,14 +33,14 @@ const KEY_FILES = [
   "amplify.local.json",
 ];
 // 中身をすべて守る場所
-const KEY_FOLDERS = [[".secrets"], [".ssh"], [".aws"], [".gnupg"], [".config", "gh"], [".claude", ".credentials.json"]];
+const KEY_FOLDERS = [[".secrets"], [".ssh"], [".aws"], [".gnupg"], [".config", "gh"], [".config", "claude-aws"], [".claude", ".credentials.json"]];
 
 /** パスの1区切りが、その名前か。* などを含むときは、その名前に当たりうるか */
 function canBe(segment, name, inCode) {
   const fixed = /^[^*?]*/.exec(segment)[0];
   if (fixed === segment) return segment === name;
-  // 「*」や「*.json」は普段の操作で使うので、書き出しの文字があるときだけ調べる(~/.config/* の gh は除く)
-  if (!fixed && (inCode || name !== "gh")) return false;
+  // 「*」や「*.json」は普段の操作で使うので、書き出しの文字があるときだけ調べる(~/.config/* の gh と claude-aws は除く)
+  if (!fixed && (inCode || !(name === "gh" || name === "claude-aws"))) return false;
   // プログラムの中の「.*」は、ほとんどが正規表現の「どの文字でもよい」なので通す(.env* などは止める)
   if (inCode && fixed === ".") return false;
   return new RegExp(`^${segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`).test(name);
@@ -149,7 +149,7 @@ const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|bun|deno)$/;
 const CODE_OPTION = /^(-[a-zA-Z0-9]*[eEcp]|--eval|--print)$/;
 const JOINED_CODE = /^(--(eval|print)=|-[a-zA-Z0-9]*[eEc][^\s]*[^\w-])/;
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "exec", "time", "command", "builtin"]);
-// 後ろに書いたコマンドを動かすもの。中に git、gh、シェルがあれば、そこから判定する
+// 後ろに書いたコマンドを動かすもの。中に git、gh、aws、シェルなどがあれば、そこから判定する
 const WRAPPERS = new Set([
   "env", "sudo", "timeout", "nice", "nohup", "stdbuf", "setsid", "flock", "watch", "xargs", "find",
   "direnv", "nix", "nix-shell", "npx", "pnpm",
@@ -187,7 +187,9 @@ function unwrap(words) {
     } else if (WRAPPERS.has(name)) {
       const find = (isTarget) => rest.findIndex((w, i) => i > 0 && isTarget(basename(w)));
       const command = find((w) => /^(git|gh|eval)$/.test(w) || SHELLS.test(w));
-      const inner = command === -1 && name !== "find" ? find((w) => INTERPRETERS.test(w)) : command;
+      const program = command === -1 && name !== "find" ? find((w) => INTERPRETERS.test(w)) : command;
+      // aws は、フォルダの名前にも使うので最後に探す(direnv exec infra/aws git push … の git を見落とさない)
+      const inner = program === -1 ? find((w) => w === "aws") : program;
       if (inner === -1) return rest;
       rest = rest.slice(inner);
     } else {
@@ -200,6 +202,8 @@ function unwrap(words) {
 function checkCommand(cmd, context) {
   const words = unwrap(cmd.words);
   const name = basename(words[0] ?? "");
+  const aws = checkAws(cmd, words, name);
+  if (aws) return aws;
 
   if (SHELLS.test(name) || name === "eval") {
     const option = words.findIndex((w) => /^-[a-z]*c$/.test(w));
@@ -232,6 +236,108 @@ function changeDirectory(word, context) {
   if (target === undefined) context.cwd = homedir();
   else if (context.cwd === null || target === "-" || target.includes("$")) context.cwd = null;
   else context.cwd = resolve(context.cwd, target);
+}
+
+// ---- AWS の認証 ----
+
+const CLAUDE_PROFILE = "claude-readonly";
+const AWS_VALUE_OPTIONS = [
+  "--profile", "--region", "--output", "--query", "--endpoint-url", "--color", "--ca-bundle",
+  "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format", "--cli-error-format",
+];
+const AWS_CREDENTIAL_NAMES =
+  "AWS_(?:(?:DEFAULT_)?PROFILE|CONFIG_FILE|SHARED_CREDENTIALS_FILE|LOGIN_CACHE_DIRECTORY|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|" +
+  "SECURITY_TOKEN|ROLE_ARN|WEB_IDENTITY_TOKEN_FILE|CONTAINER_CREDENTIALS_(?:RELATIVE|FULL)_URI)";
+const SETS_CREDENTIAL = new RegExp(`^(${AWS_CREDENTIAL_NAMES})\\+?=(.*)$`, "s");
+const DROPS_CREDENTIAL = new RegExp(`^(-u|--unset=)?${AWS_CREDENTIAL_NAMES}$`);
+const isLoginScript = (word) => /^(\S*\/)?claude-aws-login\.sh$/.test(word);
+
+function checkAws(cmd, words, name) {
+  if (runsLoginScript(cmd, words, name)) return signInProblem("claude-aws-login.sh の実行");
+
+  const settings = environmentWords(cmd.words);
+  const declares = /^(export|declare|typeset|readonly|local)$/.test(name);
+  for (const word of declares ? [...settings, ...words] : settings) {
+    const [, variable, value] = SETS_CREDENTIAL.exec(word) ?? [];
+    if (variable && !(variable === "AWS_PROFILE" && value === CLAUDE_PROFILE)) return switchProblem(variable);
+  }
+  const drops = name === "unset" || (declares && words.some((w) => w === "-n" || w === "+x")) ? words : settings;
+  // env -i の後ろで aws が動くか。env -i grep aws … のような、文字としての言及は除く
+  const target = basename(cmd.words.find((w) => !settings.includes(w) && !KEYWORDS.has(w) && !/^(env|sudo)$/.test(basename(w))) ?? "");
+  const runsAws = name === "aws" ? target === "aws" || WRAPPERS.has(target) : SHELLS.test(name) && words.some((w) => /\baws\b/.test(w));
+  const clears = runsAws && settings.some((w) => /^(-|-i|--ignore-environment)$/.test(w));
+  if (clears || drops.some((word) => DROPS_CREDENTIAL.test(word))) return switchProblem("環境変数を外す指定");
+  return name === "aws" ? checkAwsCommand(words) : null;
+}
+
+// 次の語を値として取る、env、sudo、timeout、nice のオプション
+const TAKES_VALUE = /^(-[uCgDskn]|--(unset|chdir|user|group|signal|kill-after|adjustment))$/;
+
+/** 環境変数を変える語だけを返す。コマンドの前の NAME=… と、env や sudo のすぐ後ろのオプションと NAME=… */
+function environmentWords(words) {
+  const start = words.findIndex((w) => !/^\w+=/.test(w) && !KEYWORDS.has(w));
+  if (start === -1) return words;
+  const found = words.slice(0, start);
+  if (!WRAPPERS.has(basename(words[start]))) return found;
+  for (let i = start; i < words.length; i++) {
+    if (!/^(env|sudo)$/.test(basename(words[i]))) continue;
+    while (/^(-|\w+=)/.test(words[i + 1] ?? "") || TAKES_VALUE.test(words[i])) found.push(words[++i] ?? "");
+  }
+  return found;
+}
+
+const RUNS_NEXT = new Set(["env", "sudo", "timeout", "nice", "nohup", "stdbuf", "setsid", "watch", "xargs"]);
+
+function runsLoginScript(cmd, words, name) {
+  if (isLoginScript(words[0] ?? "")) return true;
+  if (SHELLS.test(name) || name === "source" || name === ".") return [...words, ...cmd.redirects].some(isLoginScript);
+  // timeout 60 ./… や direnv exec . ./… のように、コマンドの位置にあるときだけ、動かすとみなす(shellcheck ./… は通す)
+  return WRAPPERS.has(name) && words.some((word, i) => {
+    if (!isLoginScript(word)) return false;
+    const previous = words[i - 1];
+    if (previous === "exec" || /^-(exec|ok)(dir)?$/.test(previous)) return true;
+    if (name === "nix" && /^(-c|--command)$/.test(previous)) return true;
+    if (name === "direnv" && words[i - 2] === "exec") return true;
+    let j = i - 1;
+    while (j > 0 && words[j] !== "--" && (/^(-|\d|\w+=)/.test(words[j]) || TAKES_VALUE.test(words[j - 1]))) j--;
+    return RUNS_NEXT.has(basename(words[j]));
+  });
+}
+
+function checkAwsCommand(words) {
+  const args = [];
+  for (let i = 1; i < words.length; i++) {
+    if (words[i] === "--help") return null;
+    const [option, joined] = words[i].split(/=(.*)/s);
+    // aws は、--prof のような省略形も受け付ける
+    const full = option.length > 2 && AWS_VALUE_OPTIONS.find((o) => o.startsWith(option));
+    if (full) {
+      const value = joined ?? words[++i];
+      if (full === "--profile" && value !== CLAUDE_PROFILE) return switchProblem(`--profile ${value ?? ""}`);
+    } else if (!option.startsWith("-")) {
+      args.push(words[i]);
+    }
+  }
+  const [command, subcommand, key] = args;
+  if (args.indexOf("help") > 0) return null;
+  if (/^(login|logout|signup)$/.test(command)) return signInProblem(`aws ${command}`);
+  if (command !== "configure" || /^list(-profiles)?$/.test(subcommand)) return null;
+  if (subcommand === "get" && /(^|\.)(region|output)$/.test(key)) return null;
+  return signInProblem(`aws configure ${subcommand ?? ""}`.trim());
+}
+
+function signInProblem(what) {
+  return {
+    reason: `AWS のサインインと、認証の書き換えや書き出しはできない(${what})`,
+    instead: "サインインが要るときは、scripts/claude-aws-login.sh を自分のターミナルで動かすよう、利用者に頼む",
+  };
+}
+
+function switchProblem(what) {
+  return {
+    reason: `AWS は ${CLAUDE_PROFILE} だけで使う(${what})`,
+    instead: `認証の指定を外して、そのまま aws を動かす。権限が足りないときは、要る操作を利用者に伝える(docs/setup.md の「Claude の権限を足す」)`,
+  };
 }
 
 // ---- PR のマージと、GitHub の取り消せない操作 ----
