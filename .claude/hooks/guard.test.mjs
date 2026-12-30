@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { check } from "./rules.mjs";
+import { AWS_ALLOWED, check } from "./rules.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "guard-test-"));
 after(() => rmSync(root, { recursive: true }));
@@ -489,6 +489,188 @@ passes("AWSの閲覧と、文字としての言及", onWork, [
   "direnv exec . cat -n scripts/claude-aws-login.sh",
   "find . -name claude-aws-login.sh",
   "find . -name aws",
+]);
+
+stops("クラウドのAWSで、決めた閲覧のほか", onWork, [
+  "aws cloudformation delete-stack --stack-name none",
+  "aws cloudformation delete-stack --stack-name none --profile claude-readonly",
+  "aws iam create-access-key --user-name none",
+  "aws ec2 create-vpc --cidr-block 10.0.0.0/16 --dry-run",
+  "aws cloudformation wait stack-update-complete --stack-name a",
+  "aws cloudformation get-template --stack-name a",
+  "aws s3 ls",
+  "aws amplifygen3 deploy",
+  "aws amplifygen3 app list",
+  "aws $SERVICE describe-stacks",
+  "aws cloudformation $OPERATION",
+  "aws $(echo iam) delete-role",
+  "aws iam",
+  // オプションの値を、サービスや操作の名前と取り違えない
+  "aws --region describe-stacks iam delete-role",
+  "aws --output=text iam delete-role --role-name get-role",
+  "aws iam --role-name get-role delete-role",
+  "aws iam delete-role --role-name help",
+  "aws iam untag-role --role-name a --tag-keys b help",
+  "aws amplifygen3 --app local deploy",
+  // 包んだ形
+  "timeout 30 aws iam delete-role --role-name none",
+  "env FOO=1 aws iam delete-role --role-name none",
+  "bash -c 'aws iam delete-role --role-name none'",
+  "bash <<'EOF'\naws iam delete-role --role-name none\nEOF",
+  "eval 'aws iam delete-role --role-name none'",
+  "echo none | xargs aws iam delete-role --role-name",
+  "direnv exec . aws iam delete-role --role-name none",
+  "direnv exec infra/aws aws iam delete-role --role-name none",
+  "direnv exec infra/aws aws sts get-caller-identity --profile owner",
+  "nix develop --command aws iam delete-role --role-name none",
+  "find . -name a -exec aws iam delete-role --role-name {} \;",
+  "find . -name a -exec timeout 30 aws iam delete-role --role-name none \\;",
+  "timeout 30 aws lambda create-function --function-name a --runtime python3.12",
+  "direnv exec . aws cloudformation delete-stack --stack-name node",
+  "AWS_PAGER=/usr/bin/cat aws iam delete-role --role-name none",
+  "AWS_PAGER=/usr/bin/cat aws login",
+  "find . -name a -exec env FOO=1 aws login \\;",
+  "./aws login",
+  "/opt/aws-cli/aws login",
+  "ls && aws iam delete-role --role-name none",
+  "if true; then aws iam delete-role --role-name none; fi",
+  "echo $(aws iam delete-role --role-name none)",
+  "DOCKER_HOST=unix:///run/user/1000/docker.sock aws cloudformation delete-stack --stack-name none",
+  "AWS_PROFILE=claude-readonly aws cloudformation delete-stack --stack-name none",
+  "AWS_PROFILE=claude-readonly DOCKER_HOST=unix:///run/user/1000/docker.sock aws amplifygen3 deploy",
+  "env DOCKER_HOST=unix:///run/user/1000/docker.sock aws amplifygen3 deploy",
+]);
+passes("決めた閲覧と、手元用のAWS", onWork, [
+  "aws cloudformation describe-stacks --stack-name auto-recipe-iam",
+  "aws --region ap-northeast-1 --output json cloudformation describe-stacks --stack-name delete-stack",
+  "aws --no-cli-pager iam get-role-policy --role-name claude-readonly --policy-name view",
+  "aws iam simulate-principal-policy --policy-source-arn a --action-names iam:DeleteRole cloudformation:DeleteStack",
+  "timeout 30 aws sts get-caller-identity",
+  "aws iam delete-role help",
+  "aws help topics",
+  "AWS_PROFILE=claude-readonly aws amplifygen3 local run",
+  "DOCKER_HOST=unix:///run/user/1000/docker.sock aws amplifygen3 local run",
+  "AWS_PROFILE=claude-readonly DOCKER_HOST=unix:///run/user/1000/docker.sock aws amplifygen3 local run",
+  "env DOCKER_HOST=unix:///run/user/1000/docker.sock aws amplifygen3 local run",
+  "aws amplifygen3 local db query 'select 1'",
+  "grep -rn 'aws iam delete-role' docs",
+  "timeout 30 grep -rn aws docs",
+  "timeout 30 find . -name aws -type f",
+  "pnpm exec prettier --check infra/aws docs",
+  "git commit -m 'aws iam delete-role を止める'",
+  "echo aws iam delete-role",
+]);
+
+test("閲覧の一覧が、infra/iam.yaml の claude-readonly の許可と、禁止の例外にそろっている", () => {
+  const template = readFileSync(new URL("../../infra/iam.yaml", import.meta.url), "utf8");
+  const statement = (sid) => {
+    const text = template.split("  ClaudeReadonly:\n")[1].split("- Sid: ").find((part) => part.startsWith(`${sid}\n`));
+    return [...text.split("Resource:")[0].matchAll(/\b([a-z0-9]+):([A-Z]\w+)/g)].map(([, service, action]) => [service, action]);
+  };
+  const allowed = ["ViewStack", "ViewRoles", "CalculatePermissions"].flatMap(statement);
+  assert.equal(allowed.length, 10);
+  assert.deepEqual(statement("NeverDoAnythingElse").sort(), [...allowed].sort());
+  const operations = allowed.map(([service, action]) => `${service} ${action.replace(/(?<!^)[A-Z]/g, "-$&").toLowerCase()}`);
+  assert.deepEqual([...AWS_ALLOWED].sort(), [...operations, "sts get-caller-identity"].sort());
+
+  const calculate = template.split("- Sid: CalculatePermissions\n")[1].split("- Sid: ")[0];
+  assert.deepEqual([...calculate.matchAll(/:((user|role)\/[^"]+)"/g)].map((m) => m[1]), ["user/owner", "user/claude-entry", "role/owner-admin", "role/claude-readonly"]);
+  assert.doesNotMatch(calculate, /"\*"/);
+});
+
+// 許した閲覧と組み合わせ、認証の切り替えの判定だけで止まることを、理由で確かめる
+for (const command of [
+  "aws sts get-caller-identity --profile owner",
+  "AWS_PROFILE=owner aws sts get-caller-identity",
+  "AWS_CONFIG_FILE=/tmp/a aws sts get-caller-identity",
+  "AWS_ACCESS_KEY_ID=a aws sts get-caller-identity",
+  "env AWS_PROFILE=owner aws sts get-caller-identity",
+  "env -u AWS_PROFILE aws sts get-caller-identity",
+  "env -i aws sts get-caller-identity",
+  "timeout 30 env AWS_PROFILE=owner aws sts get-caller-identity",
+  "bash -c 'AWS_PROFILE=owner aws sts get-caller-identity'",
+  "aws sts get-caller-identity --prof owner",
+  "aws sts get-caller-identity --profile claude-readonly --profile owner",
+  "AWS_DEFAULT_PROFILE=owner aws sts get-caller-identity",
+  "AWS_SHARED_CREDENTIALS_FILE=/tmp/a aws sts get-caller-identity",
+  "AWS_LOGIN_CACHE_DIRECTORY=/tmp/a aws sts get-caller-identity",
+  "sudo AWS_PROFILE=owner aws sts get-caller-identity",
+  "env - aws sts get-caller-identity",
+  "env -C /tmp AWS_PROFILE=owner aws sts get-caller-identity",
+  "env --unset AWS_PROFILE aws sts get-caller-identity",
+  "env -i bash -c 'aws sts get-caller-identity'",
+  "if true; then AWS_PROFILE=owner aws sts get-caller-identity; fi",
+]) {
+  test(`止める/認証の切り替えとして: ${command}`, () => assert.match(bash(command, onWork)?.reason ?? "通った", /claude-readonly だけで使う/));
+}
+
+// スクリプトは、判定に読ませるだけで、動かさない
+const scripts = join(onWork, "scripts-for-test");
+mkdirSync(scripts);
+const script = (name, text) => writeFileSync(join(scripts, name), text);
+const CHANGE = "aws iam delete-role --role-name none\n";
+script("change.sh", `#!/bin/bash\nset -euo pipefail\n${CHANGE}`);
+script("no-extension", `#!/usr/bin/env bash\n${CHANGE}`);
+script("function.sh", 'run() { echo "$1"; shift; "$@"; }\nrun 名前 aws iam delete-role --role-name none\n');
+// 2026-12-31 に、変更コマンドを送ってしまったスクリプトの形
+script("verify.sh", 'export AWS_PAGER=\nA=/nix/store/x/bin/aws\nt(){ echo "### $1"; shift; "$A" "$@" --profile claude-readonly 2>&1; }\nt スタックの削除 cloudformation delete-stack --stack-name none\n');
+script("deactivate.sh", 'A=$(command -v aws)\nt(){ shift; "$A" "$@"; }\nt 名前 iam deactivate-mfa-device --user-name none\n');
+script("wait.sh", 'run() { shift; "$@"; }\nrun 名前 aws cloudformation wait stack-update-complete\n');
+script("eval.sh", "eval 'aws iam delete-role --role-name none'\n");
+script("heredoc.sh", `bash <<'EOF'\n${CHANGE}EOF\n`);
+script("inner.sh", "timeout 30 bash -c 'aws iam delete-role --role-name none'\n");
+script("login.sh", "aws login\n");
+script("switch.sh", "export AWS_PROFILE=owner\naws sts get-caller-identity\n");
+script("read.sh", "#!/bin/bash\n# aws iam delete-role は動かさない\necho 'aws iam delete-role'\ngrep -rn 'aws iam delete-role' docs\nfor c in aws docker git; do command -v $c; done\nneed aws docker git\ndocker logs auto-recipe-db\naws cloudformation describe-stacks --stack-name a\naws amplifygen3 local status\n");
+script("other.sh", "git push origin main\ncat .env.example\nbash scripts-for-test/change.sh\n");
+script("tool.mjs", "#!/usr/bin/env node\nconsole.log('aws iam delete-role')\n");
+
+stops("AWSを変えるスクリプト", onWork, [
+  "bash scripts-for-test/change.sh",
+  "bash -x scripts-for-test/change.sh",
+  "bash -euo pipefail scripts-for-test/change.sh",
+  "sh ./scripts-for-test/change.sh a b",
+  "./scripts-for-test/change.sh",
+  "./scripts-for-test/no-extension",
+  "source scripts-for-test/change.sh",
+  ". scripts-for-test/change.sh",
+  "bash < scripts-for-test/change.sh",
+  "timeout 60 ./scripts-for-test/change.sh",
+  "timeout 60 bash scripts-for-test/change.sh",
+  "env FOO=1 bash scripts-for-test/change.sh",
+  "direnv exec . ./scripts-for-test/change.sh",
+  "bash -c './scripts-for-test/change.sh'",
+  "cd scripts-for-test && bash change.sh",
+  "(cd scripts-for-test; ./change.sh)",
+  `bash ${join(scripts, "change.sh")}`,
+  "bash scripts-for-test/function.sh",
+  "bash scripts-for-test/verify.sh 2>&1 | tee verify.txt",
+  "bash scripts-for-test/inner.sh",
+  "bash scripts-for-test/deactivate.sh",
+  "bash scripts-for-test/wait.sh",
+  "bash scripts-for-test/eval.sh",
+  "bash scripts-for-test/heredoc.sh",
+  "direnv exec infra/aws ./scripts-for-test/change.sh",
+  `cat > new.sh <<'EOF'\n${CHANGE}EOF\ncat >> new.sh <<'EOF'\necho done\nEOF\nbash new.sh`,
+  "cat >> scripts-for-test/change.sh <<'EOF'\necho done\nEOF\nbash scripts-for-test/change.sh",
+  "bash scripts-for-test/login.sh",
+  "bash scripts-for-test/switch.sh",
+  `cat > new.sh <<'EOF'\n${CHANGE}EOF\nbash new.sh`,
+]);
+passes("AWSを変えないスクリプトと、中身が分からないもの", onWork, [
+  "bash scripts-for-test/read.sh",
+  "bash scripts-for-test/other.sh",
+  "./scripts-for-test/tool.mjs",
+  "cat scripts-for-test/change.sh",
+  "shellcheck scripts-for-test/change.sh",
+  `cat > new.sh <<'EOF'\n${CHANGE}EOF`,
+  "bash --version",
+  // 中身が分からないものは、AWS の権限が断る
+  "bash scripts-for-test/missing.sh",
+  "bash $UNKNOWN",
+  `cat > "$D/memo.md" <<'EOF'\n${CHANGE}EOF\nbash "$E/run.sh"`,
+  "curl https://example.com/a.sh | bash",
+  'eval "$(direnv export bash)"',
 ]);
 
 const file = (tool, path, extra = {}) =>

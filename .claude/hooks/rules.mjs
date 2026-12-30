@@ -3,7 +3,7 @@
 // うっかりを止めるためのもので、抜け道をすべてふさぐものではない。
 
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { parse } from "./shell.mjs";
@@ -156,7 +156,7 @@ const WRAPPERS = new Set([
 ]);
 
 function newContext(cwd) {
-  return { cwd: cwd ?? process.cwd(), branches: new Map() };
+  return { cwd: cwd ?? process.cwd(), branches: new Map(), written: new Map() };
 }
 
 function checkBash(command, context) {
@@ -166,11 +166,12 @@ function checkBash(command, context) {
   for (const item of parse(command)) {
     if (item.scope === "enter") {
       outer.push(current);
-      current = { cwd: current.cwd, branches: new Map(current.branches) };
+      current = { ...current, branches: new Map(current.branches) };
     } else if (item.scope === "leave") {
       current = outer.pop();
     } else {
-      const problem = checkCommand(item, current);
+      const found = checkCommand(item, current);
+      const problem = found && !found.ask ? found : (checkScript(item, current) ?? found);
       if (problem?.ask) ask ??= problem;
       else if (problem) return problem;
     }
@@ -250,6 +251,17 @@ const AWS_CREDENTIAL_NAMES =
   "SECURITY_TOKEN|ROLE_ARN|WEB_IDENTITY_TOKEN_FILE|CONTAINER_CREDENTIALS_(?:RELATIVE|FULL)_URI)";
 const SETS_CREDENTIAL = new RegExp(`^(${AWS_CREDENTIAL_NAMES})\\+?=(.*)$`, "s");
 const DROPS_CREDENTIAL = new RegExp(`^(-u|--unset=)?${AWS_CREDENTIAL_NAMES}$`);
+// クラウドで動かしてよい操作。infra/iam.yaml の claude-readonly の許可とそろえる
+export const AWS_ALLOWED = new Set([
+  "cloudformation describe-stacks", "cloudformation describe-stack-events", "cloudformation describe-stack-resource",
+  "cloudformation describe-stack-resources", "cloudformation list-stack-resources",
+  "iam get-role", "iam get-role-policy", "iam list-role-policies", "iam list-attached-role-policies", "iam simulate-principal-policy",
+  "sts get-caller-identity",
+]);
+const AWS_FLAGS = /^--(debug|no-verify-ssl|no-paginate|no-sign-request|no-cli-pager|cli-auto-prompt|no-cli-auto-prompt)$/;
+const isAws = (word) => /^((~|\.{1,2})?\/(\S*\/)?)?aws$/.test(word); // infra/aws は、フォルダの名前とみなす
+// 後ろの語をコマンドとして動かさないもの
+const TEXT_COMMANDS = /^(echo|printf|cat|ls|[ef]?grep|rg|sed|g?awk|jq|yq|which|type|for|case|git|gh)$/;
 const isLoginScript = (word) => /^(\S*\/)?claude-aws-login\.sh$/.test(word);
 
 function checkAws(cmd, words, name) {
@@ -267,7 +279,7 @@ function checkAws(cmd, words, name) {
   const runsAws = name === "aws" ? target === "aws" || WRAPPERS.has(target) : SHELLS.test(name) && words.some((w) => /\baws\b/.test(w));
   const clears = runsAws && settings.some((w) => /^(-|-i|--ignore-environment)$/.test(w));
   if (clears || drops.some((word) => DROPS_CREDENTIAL.test(word))) return switchProblem("環境変数を外す指定");
-  return name === "aws" ? checkAwsCommand(words) : null;
+  return checkAwsCommand(awsWords(cmd.words));
 }
 
 // 次の語を値として取る、env、sudo、timeout、nice のオプション
@@ -292,22 +304,44 @@ function runsLoginScript(cmd, words, name) {
   if (isLoginScript(words[0] ?? "")) return true;
   if (SHELLS.test(name) || name === "source" || name === ".") return [...words, ...cmd.redirects].some(isLoginScript);
   // timeout 60 ./… や direnv exec . ./… のように、コマンドの位置にあるときだけ、動かすとみなす(shellcheck ./… は通す)
-  return WRAPPERS.has(name) && words.some((word, i) => {
-    if (!isLoginScript(word)) return false;
-    const previous = words[i - 1];
-    if (previous === "exec" || /^-(exec|ok)(dir)?$/.test(previous)) return true;
-    if (name === "nix" && /^(-c|--command)$/.test(previous)) return true;
-    if (name === "direnv" && words[i - 2] === "exec") return true;
-    let j = i - 1;
-    while (j > 0 && words[j] !== "--" && (/^(-|\d|\w+=)/.test(words[j]) || TAKES_VALUE.test(words[j - 1]))) j--;
-    return RUNS_NEXT.has(basename(words[j]));
-  });
+  return WRAPPERS.has(name) && words.some((word, i) => isLoginScript(word) && isRunByWrapper(words, i));
+}
+
+/** aws と、その後ろの語。grep aws docs や find -name aws のような、文字としての言及なら空 */
+function awsWords(all) {
+  const words = all.slice(commandStart(all));
+  const start = words.findIndex(isAws);
+  if (start === -1 || (start > 0 && !WRAPPERS.has(basename(words[0])))) return [];
+  const before = words.slice(0, start).map((w) => basename(w));
+  const isText = before.some((w) => TEXT_COMMANDS.test(w) || INTERPRETERS.test(w)) || (before.includes("find") && !before.some((w) => /^-(exec|ok)(dir)?$/.test(w)));
+  return isText ? [] : words.slice(start);
+}
+
+/** NAME=… と、if、then などを飛ばした、コマンドの始まり */
+function commandStart(words) {
+  const start = words.findIndex((w) => !/^\w+=/.test(w) && !KEYWORDS.has(w));
+  return start === -1 ? words.length : start;
+}
+
+function isRunByWrapper(words, i) {
+  const name = basename(words[0]);
+  const previous = words[i - 1];
+  if ((previous === "exec" && name !== "direnv") || /^-(exec|ok)(dir)?$/.test(previous)) return true; // direnv exec の次はフォルダ
+  if (name === "nix" && /^(-c|--command)$/.test(previous)) return true;
+  if (name === "direnv" && words[i - 2] === "exec") return true;
+  let j = i - 1;
+  while (j > 0 && words[j] !== "--" && (/^(-|\d|\w+=)/.test(words[j]) || TAKES_VALUE.test(words[j - 1]))) j--;
+  return RUNS_NEXT.has(basename(words[j]));
 }
 
 function checkAwsCommand(words) {
+  if (words.length === 0) return null;
   const args = [];
+  let unknown = null; // サービスと操作の前にある、知らないオプション。値と操作の名前を区別できない
   for (let i = 1; i < words.length; i++) {
     if (words[i] === "--help") return null;
+    // 操作の名前のすぐ後ろだけ。--tag-keys a help の help は値になる
+    if (words[i] === "help" && (args.length === 0 || (args.length <= 2 && words[i - 1] === args.at(-1)))) return null;
     const [option, joined] = words[i].split(/=(.*)/s);
     // aws は、--prof のような省略形も受け付ける
     const full = option.length > 2 && AWS_VALUE_OPTIONS.find((o) => o.startsWith(option));
@@ -316,14 +350,101 @@ function checkAwsCommand(words) {
       if (full === "--profile" && value !== CLAUDE_PROFILE) return switchProblem(`--profile ${value ?? ""}`);
     } else if (!option.startsWith("-")) {
       args.push(words[i]);
+    } else if (args.length < 2 && !AWS_FLAGS.test(option)) {
+      unknown ??= option;
     }
   }
-  const [command, subcommand, key] = args;
-  if (args.indexOf("help") > 0) return null;
-  if (/^(login|logout|signup)$/.test(command)) return signInProblem(`aws ${command}`);
-  if (command !== "configure" || /^list(-profiles)?$/.test(subcommand)) return null;
-  if (subcommand === "get" && /(^|\.)(region|output)$/.test(key)) return null;
-  return signInProblem(`aws configure ${subcommand ?? ""}`.trim());
+  const [service, operation, key] = args;
+  if (service === undefined) return unknown === null || unknown === "--version" ? null : allowProblem(unknown);
+  if (/^(login|logout|signup)$/.test(service)) return signInProblem(`aws ${service}`);
+  if (service === "configure") {
+    if (/^list(-profiles)?$/.test(operation) || (operation === "get" && /(^|\.)(region|output)$/.test(key))) return null;
+    return signInProblem(`aws configure ${operation ?? ""}`.trim());
+  }
+  const what = `${service} ${operation ?? ""}`.trim();
+  return unknown === null && (what === "amplifygen3 local" || AWS_ALLOWED.has(what)) ? null : allowProblem(what);
+}
+
+function allowProblem(what) {
+  return {
+    reason: `AWS で動かせるのは、決めた閲覧だけ(${what})。予行や、存在しない名前でも送らない`,
+    instead:
+      "変更は利用者に頼む。断られることは aws iam simulate-principal-policy で確かめる。要る閲覧は docs/setup.md の「Claude の権限を足す」の手順で足す",
+  };
+}
+
+// ---- シェルスクリプトの中の AWS ----
+// すでにあるファイルと、同じ行でヒアドキュメントに書いたファイルだけを読む。中身が分からないものは通す(変更は AWS の権限が断る)
+
+const AWS_SERVICE =
+  /^(acm|amplify|amplifygen3|apigateway|autoscaling|bedrock|budgets|cloudformation|cloudfront|cloudtrail|cloudwatch|cognito-idp|dynamodb|ec2|ecr|ecs|eks|elasticache|iam|kms|lambda|organizations|rds|route53|s3|s3api|scheduler|secretsmanager|sns|sqs|ssm|stepfunctions|sts|wafv2)$/;
+const AWS_OPERATION = /^([a-z0-9]+(-[a-z0-9]+)+|rm|rb|mb|cp|mv|sync|deploy|publish|invoke|wait)$/;
+
+function checkScript(cmd, context) {
+  const { written } = context;
+  for (const target of cmd.inputs.length > 0 ? cmd.redirects : []) {
+    const path = scriptPath(target, context);
+    if (path) written.set(path, [written.get(path), ...cmd.inputs].join("\n"));
+  }
+  const words = unwrap(cmd.words);
+  const all = cmd.words.slice(commandStart(cmd.words));
+  const name = basename(words[0] ?? "");
+  const isShell = SHELLS.test(name);
+  if (isShell && words.some((w) => /^-[a-z]*c$/.test(w))) return null; // 本文は checkCommand が調べる
+  let file;
+  if (isShell) file = words.slice(1).find((w, i, rest) => !/^[-+]/.test(w) && !/^[-+][a-z]*o$/.test(rest[i - 1] ?? "")) ?? cmd.redirects[0];
+  else if (name === "source" || name === ".") file = words[1];
+  else file = all.find((w, i) => w.includes("/") && (i === 0 || (WRAPPERS.has(basename(all[0])) && isRunByWrapper(all, i))));
+
+  const path = file && scriptPath(file, context);
+  if (!path) return null;
+  // >> で足すこともあるので、書いたものと、前からの中身の両方を調べる
+  const text = [readScript(path), written.get(path)].filter(Boolean).join("\n");
+  if (!(isShell || name === "source" || name === "." || /\.(ba|z)?sh$/.test(file) || /^#!.*\b(ba|z|da)?sh\b/.test(text))) return null;
+  const problem = checkScriptText(text);
+  return problem && { ...problem, reason: `${file} の中: ${problem.reason}` };
+}
+
+/** 場所が分からないときは null */
+function scriptPath(file, { cwd }) {
+  const path = file.replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, homedir());
+  return path.includes("$") || (cwd === null && !path.startsWith("/")) ? null : resolve(cwd ?? "/", path);
+}
+
+function readScript(path) {
+  try {
+    const { size } = statSync(path);
+    return size < 1_000_000 ? readFileSync(path, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkScriptText(text) {
+  if (!/\baws\b/.test(text)) return null;
+  for (const cmd of parse(text)) {
+    if (cmd.scope) continue;
+    const words = unwrap(cmd.words);
+    const name = basename(words[0] ?? "");
+    if (TEXT_COMMANDS.test(name)) continue;
+    const texts = name === "eval" ? [words.slice(1).join(" ")] : SHELLS.test(name) ? [words[words.findIndex((w) => /^-[a-z]*c$/.test(w)) + 1], ...cmd.inputs] : [];
+    const problem = checkAws(cmd, words, name) ?? texts.map((t) => checkScriptText(t ?? "")).find(Boolean) ?? checkArguments(words);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/** run 名前 aws iam delete-role … や、aws を変数に入れた t 名前 iam delete-role … を見つける */
+function checkArguments(words) {
+  for (let i = 1; i < words.length; i++) {
+    const [word, next = "", afterNext = ""] = words.slice(i);
+    const operation = `${word} ${next}`;
+    if (AWS_SERVICE.test(word) && AWS_OPERATION.test(next) && !AWS_ALLOWED.has(operation)) return allowProblem(operation);
+    const isCall = isAws(word) && (AWS_SERVICE.test(next) || /^(login|logout|configure)$/.test(next) || afterNext.includes("-"));
+    const problem = isCall ? checkAwsCommand(words.slice(i)) : null;
+    if (problem) return problem;
+  }
+  return null;
 }
 
 function signInProblem(what) {
