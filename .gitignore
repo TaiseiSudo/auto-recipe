@@ -3,6 +3,8 @@
 /.next/
 /.amplify/
 /next-env.d.ts
+/playwright-report/
+/test-results/
 *.tsbuildinfo
 
 # 手元だけの設定と秘密の値

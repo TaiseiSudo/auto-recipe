@@ -9,6 +9,7 @@
 - `docs/architecture.md`:全体の構成と、守ること
 - `docs/development.md`:フォルダ、層、名前、ブランチと PR の決まり
 - `docs/plan.md`:PR の計画と合格条件
+- `docs/ci.md`:PR のチェックと、落ちたときの見方
 - `README.md`:動かし方、コマンド、部品の足し方
 
 画面、データ、安全性、CI/CD の設計は、その段階の計画を作るときに `docs/` へ足す。まだない設計は、推測で補わずに確認する。

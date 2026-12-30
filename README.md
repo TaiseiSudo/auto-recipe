@@ -7,7 +7,7 @@
 - [Docker](https://docs.docker.com/get-docker/)(動いていること)
 - [Nix](https://nixos.org/download/)(flakes を有効にする)と [direnv](https://direnv.net/)
   - Node.js 24 と AWS CLI 2.44.5 は、`flake.nix` で決めた版が入る。pnpm は、`package.json` の `packageManager` で決めた版に自動で切り替わる
-  - Nix を使わないときは、Node.js 24、pnpm 12.10.0 以降、AWS CLI 2.43.0 以降を自分で入れる
+  - Nix を使わないときは、Node.js 24.2 以降の 24、pnpm 12.10.0 以降、AWS CLI 2.43.0 以降を自分で入れる
 
 AWS のアカウントとサインインは要らない。
 
@@ -36,6 +36,8 @@ aws amplifygen3 local run    # 初回はバックエンドのイメージを取�
 | `pnpm build` | 本番用に組み立てる |
 | `pnpm typecheck` | 型を確かめる |
 | `pnpm lint` | 書き方を確かめる |
+| `pnpm test:unit` | 単体テスト |
+| `pnpm test:e2e` | 手元の環境を起動し、画面を操作して確かめる。初回は、先に `pnpm exec playwright install chromium` で確認用のブラウザを入れる。終わっても DB は動いたまま残るので、`aws amplifygen3 local stop` で止める |
 
 ## 部品を足すとき
 
