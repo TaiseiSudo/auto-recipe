@@ -1,1 +1,1 @@
-export const tried: any = 1;
+export const tried: number = 1;
