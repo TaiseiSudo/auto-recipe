@@ -1,4 +1,5 @@
 // ツールの呼び出しを止めるかを決める。止めるときは { reason, instead } を、通すときは null を返す。
+// 利用者の確認が要るときは { ask } を返す。止めるものと確認が要るものが両方あれば、止めるほうを返す。
 // うっかりを止めるためのもので、抜け道をすべてふさぐものではない。
 
 import { execFileSync } from "node:child_process";
@@ -12,7 +13,10 @@ export function check({ tool_name: tool, tool_input: input, cwd }) {
     throw new Error("tool_name か tool_input がない");
   }
   if (tool === "Bash") return checkBash(requireString(input.command, "command"), newContext(cwd));
-  if (tool === "Grep") return keyProblem(input.path && filePaths(input.path, cwd)) ?? keyProblem(globWords(input.glob));
+  if (tool === "Grep") {
+    const globs = globWords(input.glob);
+    return keyProblem(input.path && filePaths(input.path, cwd)) ?? keyProblem([...globs, ...joinFolder(input.path ?? cwd, globs)]);
+  }
   return keyProblem(filePaths(requireString(input.file_path, "file_path"), cwd));
 }
 
@@ -26,30 +30,38 @@ function requireString(value, name) {
 const KEY_FILES = [
   ".env", ".env.local", ".env.development", ".env.production", ".env.test",
   ".env.development.local", ".env.production.local", ".env.test.local",
-  ".secrets", "amplify.local.json",
+  "amplify.local.json",
 ];
+// 中身をすべて守る場所
+const KEY_FOLDERS = [[".secrets"], [".ssh"], [".aws"], [".gnupg"], [".config", "gh"], [".claude", ".credentials.json"]];
+
+/** パスの1区切りが、その名前か。* などを含むときは、その名前に当たりうるか */
+function canBe(segment, name, inCode) {
+  const fixed = /^[^*?]*/.exec(segment)[0];
+  if (fixed === segment) return segment === name;
+  // 「*」や「*.json」は普段の操作で使うので、書き出しの文字があるときだけ調べる(~/.config/* の gh は除く)
+  if (!fixed && (inCode || name !== "gh")) return false;
+  // プログラムの中の「.*」は、ほとんどが正規表現の「どの文字でもよい」なので通す(.env* などは止める)
+  if (inCode && fixed === ".") return false;
+  return new RegExp(`^${segment.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`).test(name);
+}
 
 /** パスが鍵のファイルを指すか。* などを含むときは、鍵のファイルに当たりうるか */
-function isKeyPath(path) {
+function isKeyPath(path, inCode) {
   const segments = path.split("/").filter(Boolean);
-  if (segments.includes(".secrets")) return true;
+  if (segments.some((_, i) => KEY_FOLDERS.some((folder) => folder.every((name, j) => canBe(segments[i + j] ?? "", name, inCode))))) return true;
   const name = segments.at(-1) ?? "";
   if (name === ".env.example") return false;
-  const fixed = /^[^*?]*/.exec(name)[0];
-  // 「*」や「*.json」は普段の操作で使うので、書き出しの文字があるときだけ調べる
-  if (fixed && fixed !== name) {
-    const pattern = new RegExp(`^${name.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
-    if (KEY_FILES.some((file) => pattern.test(file))) return true;
-  }
-  return name === ".env" || /^\.env\.[\w.-]+$/.test(name) || name === "amplify.local.json" || /.\.(pem|key)$/.test(name);
+  if (KEY_FILES.some((file) => canBe(name, file, inCode))) return true;
+  return /^\.env\.[\w.-]+$/.test(name) || /.\.(pem|key)$/.test(name);
 }
 
 /** 文字列の中から、鍵のファイルの名前を探す */
-function findKeyName(text) {
+function findKeyName(text, inCode) {
   const isCode = /[\s(]/.test(text);
   for (const match of text.matchAll(/[\w./*?~+-]+/g)) {
     const piece = match[0].replace(/\.+$/, "");
-    if (!isKeyPath(piece)) continue;
+    if (!isKeyPath(piece, inCode)) continue;
     // コードの中の item.key などは、ファイル名ではないので通す
     if (isCode && /\.(pem|key)$/.test(piece) && !/["'`]/.test(text[match.index + match[0].length] ?? "")) continue;
     return piece;
@@ -57,9 +69,9 @@ function findKeyName(text) {
   return null;
 }
 
-function keyProblem(texts) {
+function keyProblem(texts, { inCode = false } = {}) {
   for (const text of texts || []) {
-    const name = findKeyName(text);
+    const name = findKeyName(text, inCode);
     if (name) {
       return {
         reason: `鍵や秘密の値を置くファイル(${name})は扱えない`,
@@ -77,6 +89,12 @@ function filePaths(path, cwd) {
   } catch {
     return [full]; // まだないファイル
   }
+}
+
+/** cd した後の「gh/hosts.yml」のように、いまの場所とつなげて初めて鍵の場所と分かるものを調べるために、つなげた形も返す */
+function joinFolder(folder, texts) {
+  const name = basename(folder ?? "");
+  return KEY_FOLDERS.some(([first, second]) => second && first === name) ? texts.map((text) => `${name}/${text.replace(/^\.\//, "")}`) : [];
 }
 
 function globWords(glob) {
@@ -127,6 +145,9 @@ function fileWords(cmd, words) {
 
 const SHELLS = /^(ba|z|da|k)?sh$/;
 const INTERPRETERS = /^(python[\d.]*|node|perl|ruby|bun|deno)$/;
+// 次の語がプログラムの本文になるオプション(-e、-c、-0pe など)と、本文までつながった形(--eval=… や -c'…')
+const CODE_OPTION = /^(-[a-zA-Z0-9]*[eEcp]|--eval|--print)$/;
+const JOINED_CODE = /^(--(eval|print)=|-[a-zA-Z0-9]*[eEc][^\s]*[^\w-])/;
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "exec", "time", "command", "builtin"]);
 // 後ろに書いたコマンドを動かすもの。中に git、gh、シェルがあれば、そこから判定する
 const WRAPPERS = new Set([
@@ -140,6 +161,7 @@ function newContext(cwd) {
 
 function checkBash(command, context) {
   let current = context;
+  let ask = null;
   const outer = [];
   for (const item of parse(command)) {
     if (item.scope === "enter") {
@@ -149,10 +171,11 @@ function checkBash(command, context) {
       current = outer.pop();
     } else {
       const problem = checkCommand(item, current);
-      if (problem) return problem;
+      if (problem?.ask) ask ??= problem;
+      else if (problem) return problem;
     }
   }
-  return null;
+  return ask;
 }
 
 function unwrap(words) {
@@ -162,7 +185,9 @@ function unwrap(words) {
     if (/^\w+=/.test(rest[0]) || KEYWORDS.has(name)) {
       rest = rest.slice(1);
     } else if (WRAPPERS.has(name)) {
-      const inner = rest.findIndex((w, i) => i > 0 && (/^(git|gh|eval)$/.test(basename(w)) || SHELLS.test(basename(w))));
+      const find = (isTarget) => rest.findIndex((w, i) => i > 0 && isTarget(basename(w)));
+      const command = find((w) => /^(git|gh|eval)$/.test(w) || SHELLS.test(w));
+      const inner = command === -1 && name !== "find" ? find((w) => INTERPRETERS.test(w)) : command;
       if (inner === -1) return rest;
       rest = rest.slice(inner);
     } else {
@@ -179,14 +204,21 @@ function checkCommand(cmd, context) {
   if (SHELLS.test(name) || name === "eval") {
     const option = words.findIndex((w) => /^-[a-z]*c$/.test(w));
     const scripts = name === "eval" ? [words.slice(1).join(" ")] : option > 0 ? [words[option + 1] ?? ""] : [];
+    let ask = null;
     for (const script of [...scripts, ...cmd.inputs]) {
       const problem = checkBash(script, context);
-      if (problem) return problem;
+      if (problem?.ask) ask ??= problem;
+      else if (problem) return problem;
     }
-    return scripts.length ? keyProblem(cmd.redirects) : keyProblem(fileWords(cmd, words));
+    return keyProblem(scripts.length ? cmd.redirects : fileWords(cmd, words)) ?? ask;
   }
 
-  const keys = keyProblem(fileWords(cmd, words)) ?? (INTERPRETERS.test(name) ? keyProblem(cmd.inputs) : null);
+  const isInterpreter = INTERPRETERS.test(name);
+  const code = isInterpreter ? words.filter((word, i) => JOINED_CODE.test(word) || (i > 1 && CODE_OPTION.test(words[i - 1]))) : [];
+  const files = fileWords(cmd, words).filter((word) => !code.includes(word));
+  const keys =
+    keyProblem([...files, ...joinFolder(context.cwd, files)]) ??
+    (isInterpreter ? keyProblem([...code, ...cmd.inputs], { inCode: true }) : null);
   if (keys) return keys;
 
   if (name === "git") return checkGit(words, context);
@@ -195,13 +227,67 @@ function checkCommand(cmd, context) {
   return null;
 }
 
-function changeDirectory(target, context) {
+function changeDirectory(word, context) {
+  const target = word?.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
   if (target === undefined) context.cwd = homedir();
   else if (context.cwd === null || target === "-" || target.includes("$")) context.cwd = null;
-  else context.cwd = resolve(context.cwd, target.replace(/^~(?=\/|$)/, homedir()));
+  else context.cwd = resolve(context.cwd, target);
 }
 
-// ---- PR のマージ ----
+// ---- PR のマージと、GitHub の取り消せない操作 ----
+
+// 消す、公開する、設定や鍵を変えるもの。読むだけのものは入れない(alias と extension は手元だけなので除く)
+const GH_ASK = [
+  /^(?!alias |extension )\S+ (\S+-)?(delete|remove)(-\S+)?( |$)/,
+  /^repo (create|new|fork|edit|archive|unarchive|rename|sync)( |$)/,
+  /^repo (deploy-key|autolink) (add|create|new|delete)( |$)/,
+  /^(issue artifact|event subscription) delete( |$)/,
+  /^release (create|new|edit|upload)( |$)/,
+  /^gist (create|new|edit|rename)( |$)/,
+  /^(codespace|cs) ports visibility( |$)/,
+  /^issue transfer( |$)/,
+  /^(secret|variable) set( |$)/,
+  /^workflow (enable|disable)( |$)/,
+  /^skills? publish( |$)/,
+  /^(ssh-key|gpg-key) add( |$)/,
+];
+// 書き込んでもカードを出さない API。Issue、PR、コメントだけ。ほかは設定や公開に関わりうるので聞く
+const GH_FREE_PATH = /^(https:\/\/api\.github\.com)?\/?(repos\/[^/]+\/[^/]+\/(issues|pulls|comments)|markdown)([/?]|$)/;
+// GraphQL も同じ。最初の操作が Issue、PR、コメントのものでなければ聞く
+const GH_FREE_MUTATION = /\bmutation\b[^{]*\{\s*(\w+\s*:\s*)?(?!delete|transfer)\w*(Issue|PullRequest|Comment|Review|Label|Assignee|Reaction|Subject)/;
+const GH_ASK_MUTATION = /\b(delete|archive|unarchive|transfer|(create|update)(Ref|Repository|BranchProtection|Environment))\w*/;
+
+function ghMethod(words) {
+  for (const [i, word] of words.entries()) {
+    // -iX DELETE や -X=DELETE の形もある
+    const option = /^(?:-i*X=?|--method(?:=|$))(.*)$/.exec(word);
+    if (option) return (option[1] || (words[i + 1] ?? "")).toUpperCase();
+  }
+  return words.some((w) => /^(-i*[fF]|--(raw-)?field(=|$)|--input(=|$))/.test(w)) ? "POST" : "GET";
+}
+
+function ghAsk(words, args, inputs) {
+  const label = `gh ${args.slice(0, 2).join(" ")}`;
+  if (args[0] !== "api") {
+    const option = words.some(
+      (w) =>
+        /^--delete(-branch|-last)?(=|$)/.test(w) ||
+        (label === "gh pr close" && /^-d/.test(w)) ||
+        (label === "gh project edit" && /^--visibility(=|$)/.test(w)),
+    );
+    return option || GH_ASK.some((pattern) => pattern.test(args.join(" "))) ? { ask: `${label}:公開、削除、設定の変更のどれか` } : null;
+  }
+  if (args.includes("graphql")) {
+    // 中身がファイルや変数にあると、何をするのか分からない
+    const hidden = inputs.length === 0 && words.some((w) => /^(-i*[fF]=?|--(raw-)?field=)?query=[@$]|^--input(=|$)/.test(w));
+    return hidden || [...words, ...inputs].some((w) => /\bmutation\b/.test(w) && (GH_ASK_MUTATION.test(w) || !GH_FREE_MUTATION.test(w)))
+      ? { ask: "gh api graphql:削除か設定の変更、または中身を確かめられない操作" }
+      : null;
+  }
+  const method = ghMethod(words);
+  if (method === "DELETE" || method.includes("$")) return { ask: "gh api:GitHub からの削除か、確かめられない操作" };
+  return method !== "GET" && !args.some((w) => GH_FREE_PATH.test(w)) ? { ask: "gh api:Issue、PR、コメントのほかへの書き込み" } : null;
+}
 
 function checkGh(words, inputs) {
   const args = [];
@@ -217,10 +303,10 @@ function checkGh(words, inputs) {
         (args.includes("graphql") && all.some((w) => /\b(mergePullRequest|enablePullRequestAutoMerge)\b/.test(w)))));
   return merges
     ? { reason: "PR のマージは人が行う", instead: "PR の URL を示して、マージを利用者に頼む" }
-    : null;
+    : ghAsk(words, args, inputs);
 }
 
-// ---- main への push ----
+// ---- main への push と、強制 push、ブランチの削除 ----
 
 const GIT_VALUE_OPTIONS = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--attr-source"]);
 const PUSH_VALUE_OPTIONS = new Set(["-o", "--push-option", "--repo", "--receive-pack", "--exec"]);
@@ -290,6 +376,13 @@ function checkPush(args, repo, context) {
   }
   const refspecs = names.slice(1);
   const branch = () => currentBranch(repo, context);
+  // git は、--del のような省略形も受け付ける
+  const flag = (short, long) => args.some((a) => long.test(a) || (/^-[a-zA-Z]+$/.test(a) && a.includes(short)));
+  const askFor = (specs) => {
+    if (flag("d", /^--(de|pru)/) || specs.some((r) => /^\+?:./.test(r))) return { ask: "GitHub のブランチを消す push" };
+    if (flag("f", /^--for/) || specs.some((r) => r.startsWith("+"))) return { ask: "GitHub の履歴を書き換える強制 push" };
+    return null;
+  };
 
   if (refspecs.length === 0) {
     const current = branch();
@@ -299,17 +392,19 @@ function checkPush(args, repo, context) {
     const target = repo.git("rev-parse", "--abbrev-ref", `${current}@{push}`);
     if (target?.split("/").slice(1).join("/") === "main") return pushProblem("送り先が main に設定されている");
     const settings = repo.git("config", "--get-regexp", "^remote\\..*\\.(push|mirror)$") ?? "";
+    const configured = [];
     for (const line of settings.split("\n").filter(Boolean)) {
       const [key, value = ""] = line.split(/\s+/);
       if (key.endsWith(".mirror") ? value !== "false" : sendsToMain(value, branch)) {
         return pushProblem(`${key} の設定で、main に送る`);
       }
+      if (key.endsWith(".push")) configured.push(value);
     }
-    return null;
+    return askFor(configured);
   }
 
   const hit = refspecs.find((refspec) => sendsToMain(refspec, branch));
-  return hit ? pushProblem(`「${hit}」は、main に送るか、送り先を確かめられない`) : null;
+  return hit ? pushProblem(`「${hit}」は、main に送るか、送り先を確かめられない`) : askFor(refspecs);
 }
 
 function sendsToMain(refspec, branch) {
