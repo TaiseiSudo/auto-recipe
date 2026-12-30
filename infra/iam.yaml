@@ -175,6 +175,15 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/owner-admin"
                   - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/claude-readonly"
+              # 変更が断られることを、変更コマンドを送らずに確かめるため(計算だけで、操作はしない)
+              - Sid: CalculatePermissions
+                Effect: Allow
+                Action: iam:SimulatePrincipalPolicy
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/owner"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:user/claude-entry"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/owner-admin"
+                  - !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/claude-readonly"
               # 後で閲覧の権限を足しても、利用者のデータ、鍵、ほかのロールには届かないようにする
               - Sid: NeverReadDataOrSecrets
                 Effect: Deny
@@ -188,4 +197,19 @@ Resources:
                   - kms:Decrypt
                   - logs:Unmask
                   - sts:AssumeRole
+                Resource: "*"
+              # 後で誤って変更の権限を足しても断る。閲覧を足すときは、ここと .claude/hooks/rules.mjs の一覧にも足す
+              - Sid: NeverDoAnythingElse
+                Effect: Deny
+                NotAction:
+                  - cloudformation:DescribeStacks
+                  - cloudformation:DescribeStackEvents
+                  - cloudformation:DescribeStackResource
+                  - cloudformation:DescribeStackResources
+                  - cloudformation:ListStackResources
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:ListRolePolicies
+                  - iam:ListAttachedRolePolicies
+                  - iam:SimulatePrincipalPolicy
                 Resource: "*"
