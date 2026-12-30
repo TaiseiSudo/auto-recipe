@@ -5,3 +5,4 @@ create function public.health_check() returns boolean
 
 -- 未ログイン(anon)で呼べるようにする
 grant execute on function public.health_check() to anon;
+-- わざと書き換え
