@@ -33,11 +33,15 @@ function cases(title, cwd, blocked, commands) {
   for (const command of commands) {
     test(`${title}: ${command.replaceAll("\n", "⏎")}`, () => {
       const problem = bash(command, cwd);
+      assert.equal(problem?.ask, undefined, "確認になった");
       assert.equal(problem !== null, blocked, problem?.reason ?? "通った");
     });
   }
 }
 const stops = (title, cwd, commands) => cases(`止める/${title}`, cwd, true, commands);
+const asks = (title, cwd, commands) => {
+  for (const command of commands) test(`確認する/${title}: ${command}`, () => assert.ok(bash(command, cwd)?.ask));
+};
 const passes = (title, cwd, commands) => cases(`通す/${title}`, cwd, false, commands);
 
 stops("mainにいるとき", onMain, [
@@ -106,13 +110,78 @@ passes("作業ブランチのpush", onWork, [
   "git push -u origin feat/list",
   "git push -u origin HEAD",
   "git push origin HEAD:feat/list",
-  "git push --force-with-lease origin feat/list",
   "git push -u origin $(git branch --show-current)",
   "git push origin feat/$NAME",
   "git push origin feat/main",
   "git push origin main-menu",
   "git push origin main:feat/copy",
+]);
+asks("取り消せないpush", onWork, [
+  "git push --force-with-lease origin feat/list",
+  "git push -f",
+  "git push -uf origin feat/list",
+  "git push origin +feat/list",
   "git push origin --delete feat/old",
+  "git push origin --del feat/old",
+  "git push --force-with origin feat/list",
+  "git -c remote.origin.push=+HEAD:feat/list push",
+  "git push -d origin feat/old",
+  "git push origin :feat/old",
+  "git -C . push --force origin feat/list",
+  "pnpm lint && git push -f origin feat/list",
+  "bash -c 'git push -f origin feat/list'",
+]);
+stops("確認が要る操作と、止める操作が並ぶとき", onWork, [
+  "git push -f origin feat/list; git push origin main",
+  "gh release delete v1 && gh pr merge 1",
+]);
+asks("GitHubの取り消せない操作", onWork, [
+  "gh repo edit --visibility private",
+  "gh -R example/example release create v1",
+  "gh repo create example --public",
+  "gh repo fork example/example",
+  "gh repo new example --public",
+  "gh release new v1",
+  "gh gist new a.txt",
+  "gh project edit 1 --visibility PUBLIC",
+  "gh codespace ports visibility 80:public",
+  "gh issue artifact delete 1 2",
+  "gh repo deploy-key add key.pub",
+  "gh repo deploy-key delete 1",
+  "gh gist create a.txt",
+  "gh gist delete 1",
+  "gh issue delete 1",
+  "gh pr close 1 --delete-branch",
+  "gh pr close 1 -d",
+  "gh pr close 1 -dc a",
+  "gh discussion comment 1 --delete --yes",
+  "gh skill publish",
+  "gh pr comment 1 --delete-last",
+  "gh label delete bug",
+  "gh run delete 1",
+  "gh cache delete --all",
+  "gh project item-delete 1 --id a",
+  "gh workflow disable ci.yml",
+  "gh ssh-key add key.pub",
+  "gh secret set KEY",
+  "gh api -X DELETE repos/example/example/issues/comments/1",
+  "gh api repos/example/example/rulesets --method POST --input rules.json",
+  "gh api -XPATCH repos/example/example -f private=true",
+  "gh api repos/example/example/git/refs -f ref=refs/heads/a -f sha=b",
+  "gh api repos/example/example/transfer -f new_owner=a",
+  "gh api -X PUT repos/example/example/vulnerability-alerts",
+  "gh api -X POST https://api.github.com/repos/example/example/rulesets --input rules.json",
+  "gh api user/repos -f name=a",
+  "gh api -X $METHOD repos/example/example/issues/comments/1",
+  "gh api -X=DELETE repos/example/example/issues/comments/1",
+  "gh api -iX DELETE repos/example/example/issues/comments/1",
+  "gh api graphql -F query=@change.graphql",
+  "gh api graphql -f query='mutation { updateProjectV2(input: {public: true}) { clientMutationId } }'",
+  "gh api graphql -f query='mutation { cloneTemplateRepository(input: {}) { clientMutationId } }'",
+  "gh api graphql --input change.json",
+  "gh api graphql -f query=\"$QUERY\"",
+  "gh api graphql -f query='mutation { deleteRef(input: {}) { clientMutationId } }'",
+  "gh api graphql -f query='mutation { archiveRepository(input: {}) { clientMutationId } }'",
 ]);
 passes("mainから作業ブランチを作ってpush", onMain, [
   "git switch -c feat/new && git push -u origin HEAD",
@@ -156,6 +225,22 @@ passes("PRの操作", onWork, [
   "gh pr create --title 'gh pr merge を止める' --body 'mergePullRequest も止める'",
   "gh api repos/example/example/pulls/999999",
   "gh api repos/example/example/pulls/999999/comments",
+  "gh api repos/example/example/rulesets",
+  "gh api -X PATCH repos/example/example/pulls/1 -F body=@body.md",
+  "gh api repos/example/example/pulls/1/comments/2/replies -f body=ok",
+  "gh issue create --title a --body b",
+  "gh release list",
+  "gh repo view",
+  "gh pr create -d --title a --body b",
+  "gh search issues delete",
+  "gh repo list --visibility public",
+  "gh search repos a --visibility public",
+  "gh api graphql -f query='mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { clientMutationId } }'",
+  "gh api repos/example/example/issues -f title=a",
+  "gh api https://api.github.com/repos/example/example/issues/1/comments -f body=ok",
+  "gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'",
+  "gh api graphql -F owner=a -f query='query($owner: String!) { user(login: $owner) { id } }'",
+  "gh api graphql --input - <<'EOF'\n{\"query\":\"query { viewer { login } }\"}\nEOF",
 ]);
 
 stops("鍵のファイル", onWork, [
@@ -164,11 +249,30 @@ stops("鍵のファイル", onWork, [
   "cat ./.env.production.local",
   "cat .en'v'",
   "cat .secrets/db_password",
+  "cat ~/.ssh/id_ed25519",
+  "cp -r ~/.aws /tmp/copy",
+  "cat ~/.config/gh/hosts.yml",
+  "cat ~/.claude/.credentials.json",
+  "ls ~/.gnupg",
+  "cp -r ~/.ssh* /tmp/copy",
+  "cat ~/.aw*/credentials",
+  "cat ~/.config/g*/hosts.yml",
+  "cat ~/.claude/.cred*",
+  "cat ~/.config/*/hosts.yml",
+  "cd ~/.claude && cat .credentials.json",
+  "cd ~/.config && cat gh/hosts.yml",
+  "cd $HOME/.config; cat ./gh/hosts.yml",
+  "python3 -c \"open('/home/a/.ssh/id_rsa')\"",
   "ls .secrets",
   "cat amplify.local.json",
   "cat server.pem",
   "openssl rsa -in certs/server.key",
   "cat .env*",
+  "cat .*",
+  "perl -ne print .*",
+  "node -e \"require('fs').globSync('/home/a/.ssh/.*')\"",
+  "node -e \"require('fs').globSync('.env*')\"",
+  "perl -pe 's/ .*//' .env.local",
   "cat amplify*",
   "cat {.env,README.md}",
   "cat < .env.local",
@@ -203,9 +307,27 @@ passes("鍵のファイルの名前に似たもの", onWork, [
   "git log --grep=.env.local",
   "grep -r --exclude=.env.local --exclude-dir=.secrets TODO .",
   "find . -name '*.md' -not -path './.secrets/*'",
+  "find . -not -path './.secrets/*' -exec node a.mjs {} +",
   "node -e 'console.log(process.env.HOME, item.key)'",
   "jq '.scripts.key' package.json",
+  "node -e 's.match(/^ .*$/)'",
+  "perl -pe 's/ .*//' README.md",
+  "node -e 's.match(/.*/)'",
+  "node -e 's.replace(/.*$/, \"\")'",
+  "node -e 's.replace(/a/.*/g, \"\")'",
+  "node -e 's.match(/.*test/)'",
+  "perl -pe 's/.*//' README.md",
+  "perl -0777pe 's/.*//' README.md",
+  "node --eval='s.match(/.*/)'",
+  "python3 -c're.sub(\".*\", \"\", s)'",
+  "cd ~/.claude && ls",
+  "ls .claude/*",
+  "direnv exec . node -e 's.match(/.*/)'",
+  "timeout 30 python3 -c \"re.sub('.*', '', s)\"",
+  "python3 - <<'EOF'\nimport re\nre.sub(r'(.*)', '', s)\nEOF",
   "cat src/lib/keyboard.ts",
+  "cat ~/.claude/settings.json",
+  "ls ~/.config",
   "ls *.json",
 ]);
 
@@ -236,6 +358,9 @@ for (const tool of ["Read", "Edit", "Write"]) {
     for (const path of [".env", ".env.local", ".env.staging", ".secrets/db_password", "amplify.local.json", "a/server.pem", "b/server.key"]) {
       assert.ok(file(tool, join(onWork, path)), path);
     }
+    for (const path of [".ssh/config", ".aws/credentials", ".gnupg/a", ".config/gh/hosts.yml", ".claude/.credentials.json"]) {
+      assert.ok(file(tool, join("/home/a", path)), path);
+    }
   });
   test(`通す/${tool}: ほかのファイル`, () => {
     for (const path of [".env.example", "README.md", "src/clients/database.ts", "src/lib/env.ts"]) {
@@ -254,6 +379,7 @@ test("Grep: 場所と glob を見て、検索する文字は見ない", () => {
   const grep = (tool_input) => check({ tool_name: "Grep", tool_input, cwd: onWork });
   assert.ok(grep({ pattern: "KEY", path: ".env.local" }));
   assert.ok(grep({ pattern: "KEY", glob: ".env*" }));
+  assert.ok(grep({ pattern: "KEY", path: "/home/a/.config", glob: "gh/**" }));
   assert.equal(grep({ pattern: ".env.local", path: "README.md" }), null);
   assert.equal(grep({ pattern: "KEY", glob: "!.env*" }), null);
   assert.equal(grep({ pattern: "KEY" }), null);
@@ -271,6 +397,12 @@ test("hook: 止めるときは 2 で終わり、理由と代わりの方法を s
 test("hook: 通すときは 0 で終わり、何も出さない", () => {
   const result = guard(JSON.stringify({ tool_name: "Bash", tool_input: { command: "git status" }, cwd: onWork }));
   assert.deepEqual([result.status, result.stdout, result.stderr], [0, "", ""]);
+});
+
+test("hook: 確認が要るときは 0 で終わり、許可カードを出す指示を返す", () => {
+  const result = guard(JSON.stringify({ tool_name: "Bash", tool_input: { command: "git push -f origin feat/list" }, cwd: onWork }));
+  assert.equal(result.status, 0);
+  assert.equal(JSON.parse(result.stdout).hookSpecificOutput.permissionDecision, "ask");
 });
 
 for (const input of ["", "{", "null", "{}", '{"tool_name":"Bash","tool_input":{}}', '{"tool_name":"Read","tool_input":{}}']) {
