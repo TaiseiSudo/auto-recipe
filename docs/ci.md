@@ -15,7 +15,8 @@ PR を作るか更新すると、GitHub Actions が動く。下のチェック�
 - E2E が、DB のイメージの取得の回数制限(`429` など)で落ちることがある。PR の中身とは関係がないので、時間をおいて落ちたチェックを動かし直す
 - E2E のログに出る `localhost` の DB の URL と `hpk_` で始まる鍵は、AWS が公開している手元用の固定の値で、秘密ではない
 - チェックの中身も PR で書き換えられる。次の変更は、緩めていないかを人が見る: `.github/`、`scripts/ci/`、`.claude/hooks/`、`tests/`、`package.json`、`pnpm-workspace.yaml`、`eslint.config.mjs`、`playwright.config.ts`、`flake.nix`
-- main のルールセットには、次の3つを設定する。どれかがないと、落ちた PR や、古い日時の SQL がマージできてしまう
+- main のルールセットは、チェック用と承認用の2つに分ける。承認用は [github.md](github.md) にある
+- チェック用のルールセットには、次の3つを設定し、例外は作らない。どれかがないと、落ちた PR や、古い日時の SQL がマージできてしまう
   - `static`、`unit`、`database-and-e2e`、`audit`、`pr-body` を必須にする
   - ブランチを最新の main に合わせることを必須にする(main が進んでも、チェックは自動では動き直さないため)
   - CodeQL の結果を必須にする(Security alerts は High or higher、Alerts は Errors)
