@@ -10,7 +10,7 @@
 | 使う人 | 入口(IAM ユーザー) | 借りるロール | できること |
 |---|---|---|---|
 | 利用者 | `owner` | `owner-admin`(多要素認証が必須) | すべて |
-| Claude | `claude-entry` | `claude-readonly` | このテンプレートのスタックと、2つのロールの設定を見る |
+| Claude | `claude-entry` | `claude-readonly` | このテンプレートのスタックと、2つのロールの設定を見る。権限の判定を計算する |
 
 - root は、最初の設定と、`owner` で入れなくなったときだけに使う
 - アクセスキーは、だれも作らない
@@ -70,9 +70,12 @@ PC 全体の設定(このリポジトリの外)で、先に Claude の環境変�
 ## 4. Claude の権限を足す
 
 1. 見たいものが利用者のデータや鍵でないことを確かめる。`NeverReadDataOrSecrets` で禁止しているものは足さない
-2. `infra/iam.yaml` の `ClaudeReadonly` に、操作と対象を絞って足し、PR にする。アクション名は、[AWS の一覧](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html)で確かめる
+2. 次の3か所に同じ操作を足し、PR にする。どれかが抜けると断られるか、hook が止める。足せるのは閲覧だけ。アクション名は、[AWS の一覧](https://docs.aws.amazon.com/service-authorization/latest/reference/reference_policies_actions-resources-contextkeys.html)で確かめる
+   - `infra/iam.yaml` の `ClaudeReadonly` の許可(操作と対象を絞る)
+   - 同じ所の `NeverDoAnythingElse`(ここに書いた操作のほかは、すべて禁止される)
+   - `.claude/hooks/rules.mjs` の `AWS_ALLOWED`(hook が通す操作)
 3. マージした後、`owner-admin` で CloudFormation の画面を開き、変更セットを作る。変わる所が PR と同じことを見てから、実行する
-4. 許した操作ができることと、禁止した操作が断られることの両方を確かめる
+4. 許した閲覧は、実際に動かして確かめる。変更が断られることは、変更コマンドを送らず、判定の計算(`aws iam simulate-principal-policy`)で確かめる
 
 ## 5. 戻し方
 
