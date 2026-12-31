@@ -10,6 +10,7 @@
 - `docs/development.md`:フォルダ、層、名前、ブランチと PR の決まり
 - `docs/plan.md`:PR の計画と合格条件
 - `docs/ci.md`:PR のチェックと、落ちたときの見方
+- `docs/github.md`:GitHub のアカウント、承認とマージの決まり、設定の手順
 - `docs/setup.md`:AWS の最初の設定、サインイン、Claude の権限の足し方
 - `README.md`:動かし方、コマンド、部品の足し方
 
@@ -69,6 +70,7 @@ Amplify の作業では、質問に答えるだけのときも、先に `aws-amp
 - `.env.local`、`.secrets/`、`amplify.local.json` などの鍵のファイルは読まない。要る値の名前は `.env.example` で確かめる
 - AWS の変更は CI だけが行う。IAM(`infra/iam.yaml`)だけは、マージの後に利用者が画面から適用する
 - Claude の AWS は、閲覧用の `claude-readonly` だけ。サインイン、プロファイルや認証の切り替え、`~/.config/claude-aws` の読み取りはしない。認証が切れたら `scripts/claude-aws-login.sh` を、権限が足りなければ `docs/setup.md` の手順を、利用者に頼む
+- Claude の GitHub は、専用アカウントだけ。ログイン、ログアウト、利用者のログインへの切り替えはしない。違うアカウントになっていたら、利用者に伝える
 - AWS を変えるコマンドは、試しでも送らない。拒否の確認でも、存在しない名前でも、予行(`--dry-run`)でも同じ。断られることは、判定の計算(`aws iam simulate-principal-policy`)で確かめる
 - DB の変更は `migrations/` に新しいファイルを足す。適用済みのファイルは書き換えない
 - hook や自動モードの判定に止められたら、別の書き方で通そうとせず、示された代わりの方法を使うか、報告する
