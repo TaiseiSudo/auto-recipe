@@ -1,0 +1,128 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Budget that blocks Bedrock when the monthly cost exceeds the limit (auto-recipe)
+
+# 適用のしかた、試し方、戻し方は docs/setup.md。
+# アカウント全体の今月の費用が上限を超えると、AWS Budgets が、Bedrock を呼ぶロールに禁止ポリシーを付ける。
+
+Parameters:
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    Description: Email address that receives a notice when the action runs
+  MonthlyLimitUsd:
+    Type: Number
+    Default: 2
+    Description: Monthly limit in US dollars
+
+Resources:
+  # ---- 予算 ----
+
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: auto-recipe-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyLimitUsd
+          Unit: USD
+        # クレジットや返金で費用が小さく見えて、止まるのが遅れないようにする
+        CostTypes:
+          IncludeCredit: false
+          IncludeRefund: false
+
+  StopBedrock:
+    Type: AWS::Budgets::BudgetsAction
+    Properties:
+      BudgetName: !Ref MonthlyBudget
+      ActionType: APPLY_IAM_POLICY
+      ApprovalModel: AUTOMATIC
+      NotificationType: ACTUAL
+      ActionThreshold:
+        Type: PERCENTAGE
+        Value: 100
+      ExecutionRoleArn: !GetAtt BudgetActionRole.Arn
+      Definition:
+        IamActionDefinition:
+          PolicyArn: !Ref DenyBedrock
+          Roles:
+            - !Ref BudgetTestRole
+      Subscribers:
+        - Type: EMAIL
+          Address: !Ref AlertEmail
+
+  # ---- 止めるための権限 ----
+
+  # 普段は、どこにも付いていない
+  DenyBedrock:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: auto-recipe-deny-bedrock
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: NeverInvokeBedrock
+            Effect: Deny
+            Action:
+              - bedrock:InvokeModel*
+              - bedrock:CreateModelInvocationJob
+              - bedrock-mantle:CreateInference
+            Resource: "*"
+
+  # 停止を試すためのロール。計画の PR 5(検証環境と本番への配置)で、アプリの本物のロールに替えて消す
+  BudgetTestRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: auto-recipe-budget-test
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/owner-admin"
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: InvokeModel
+                Effect: Allow
+                Action: bedrock:InvokeModel
+                Resource: "*"
+
+  # AWS Budgets が借りるロール。禁止ポリシーを、試験用のロールに付け外しすることだけができる
+  BudgetActionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: auto-recipe-budget-action
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: budgets.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              # この予算と、その予算アクションからだけ借りられるようにする
+              ArnLike:
+                aws:SourceArn:
+                  - !Sub "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/${MonthlyBudget}"
+                  - !Sub "arn:${AWS::Partition}:budgets::${AWS::AccountId}:budget/${MonthlyBudget}/action/*"
+      Policies:
+        - PolicyName: switch-deny-bedrock
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: AttachAndDetachDenyBedrock
+                Effect: Allow
+                Action:
+                  - iam:AttachRolePolicy
+                  - iam:DetachRolePolicy
+                Resource: !GetAtt BudgetTestRole.Arn
+                Condition:
+                  ArnEquals:
+                    iam:PolicyARN: !Ref DenyBedrock

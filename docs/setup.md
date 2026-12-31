@@ -85,3 +85,77 @@ PC 全体の設定(このリポジトリの外)で、先に Claude の環境変�
 | 権限の変更を戻す | 前の版の `infra/iam.yaml` で、スタックを更新する |
 | `owner` で入れない | root でサインインし、`owner` のパスワードか多要素認証を付け直す |
 | すべてやめる | root でサインインし、2つのユーザーのパスワードと多要素認証を外してから、削除保護を外してスタックを消す。`owner-admin` も消えるので、`owner` では操作できなくなる |
+
+## 6. 予算を超えたときの停止
+
+アカウント全体の今月の費用が上限(2ドル)を超えると、AWS Budgets が、Bedrock を呼ぶロールに禁止ポリシーを自動で付け、メールで知らせる。定義は [infra/budget.yaml](../infra/budget.yaml) にある。
+
+- いま止まるのは、試験用のロール `auto-recipe-budget-test` だけ。計画の PR 5(検証環境と本番への配置)で、アプリの本物のロールに替える
+- すぐには止まらない。請求データの更新は1日1回以上なので、超えてから止まるまでに、1日ほどかかることがある
+- クレジットと返金は、費用から引かずに数える
+
+### 初回の適用
+
+`auto-recipe-iam` のスタックを作った後に行う。`owner-admin` に切り替え、リージョンを東京(ap-northeast-1)にし、CloudFormation の画面でスタックを作る。
+
+- テンプレート:`infra/budget.yaml` をアップロードする
+- スタックの名前:`auto-recipe-budget`
+- `AlertEmail`:知らせを受けるメールアドレス。ここで入れるだけにし、ファイルには書かない
+- `MonthlyLimitUsd`:2 のまま
+- 名前の付いた IAM リソースを作ることの確認に、チェックを入れる
+
+後で変えるときは、変更セットを作り、変わる所が PR と同じことを見てから実行する。`AlertEmail` は「既存の値を使用」を選ぶ。
+
+### 試し方
+
+月の1日から25日ごろまでに始める。途中で月が替わると、費用が数え直しになり、ポリシーが付いた理由も外れた理由も区別できなくなる。
+
+1. 下の「確かめるコマンド」を動かし、適用の直後の結果を残す
+2. スタックを更新し、`MonthlyLimitUsd` を 0.01 にする
+3. 請求の画面で今月の費用を見る。0ドルなら、CloudShell で次を数回動かす。**1回ごとに0.01ドルかかる**
+
+   ```bash
+   aws ce get-cost-and-usage --time-period Start=$(date -u +%Y-%m-01),End=$(date -u -d tomorrow +%F) --granularity MONTHLY --metrics UnblendedCost
+   ```
+
+4. 1日ほど待つ。メールが届いたら、「確かめるコマンド」をもう一度動かす
+5. スタックを更新し、`MonthlyLimitUsd` を 2 に戻す。禁止ポリシーは、試験用のロールに付けたままにする
+6. 1日ほど待ち、月が替わる前にもう一度動かし、まだ付いていることを見る。ここで外れていたら、上限を戻したために外れたので、次の手順では翌月に外れるかを確かめられない
+7. 翌月の2日ごろ、もう一度動かし、禁止ポリシーが自動で外れたかを見る。次の予算期間の始まりに自動で外れると [AWS のブログ](https://aws.amazon.com/blogs/mt/manage-cost-overruns-part-2/)にあるので、実際に外れることをここで確かめる
+
+### 確かめるコマンド
+
+`owner-admin` に切り替えて CloudShell を開き、次を貼る。
+
+```bash
+# 見るのと、判定の計算だけで、何も変わらない。アカウント番号は *** になる
+N=$(aws sts get-caller-identity --query Account --output text)
+ROLE=arn:aws:iam::$N:role
+DENY=arn:aws:iam::$N:policy/auto-recipe-deny-bedrock
+sim() { aws iam simulate-principal-policy --query 'EvaluationResults[].[EvalActionName,EvalDecision]' --output text "$@" 2>&1 | sed "s/$N/***/g"; }
+switch() { sim --policy-source-arn "$ROLE/auto-recipe-budget-action" --action-names iam:AttachRolePolicy iam:DetachRolePolicy --resource-arns "$1" --context-entries "ContextKeyName=iam:PolicyARN,ContextKeyValues=$2,ContextKeyType=string"; }
+echo "== 1 試験用のロールに付いているポリシー"
+aws iam list-attached-role-policies --role-name auto-recipe-budget-test --query 'AttachedPolicies[].PolicyName' --output text
+echo "== 2 試験用のロールで Bedrock を呼べるか"
+sim --policy-source-arn "$ROLE/auto-recipe-budget-test" --action-names bedrock:InvokeModel
+echo "== 3 Budgets 用のロールで、禁止ポリシーを試験用のロールに付け外しする(allowed)"
+switch "$ROLE/auto-recipe-budget-test" "$DENY"
+echo "== 4 Budgets 用のロールで、ほかのロールに付け外しする(implicitDeny)"
+switch "$ROLE/owner-admin" "$DENY"
+echo "== 5 Budgets 用のロールで、ほかのポリシーを付け外しする(implicitDeny)"
+switch "$ROLE/auto-recipe-budget-test" arn:aws:iam::aws:policy/AdministratorAccess
+```
+
+| | 付く前 | 付いた後 |
+|---|---|---|
+| 1 | 空 | `auto-recipe-deny-bedrock` |
+| 2 | `allowed` | `explicitDeny` |
+| 3〜5 | 見出しの( )のとおり | 同じ |
+
+### 戻し方と、消すとき
+
+| したいこと | 方法 |
+|---|---|
+| 今月のうちに、また Bedrock を使う | 費用が増えた理由を確かめてから、Budgets の画面のアクションの履歴で取り消す。その月の残りは、超えてもアクションが働かない。もう一度働かせるには、同じ画面でリセットする |
+| 設定の変更を戻す | 前の版の `infra/budget.yaml` で、スタックを更新する |
+| スタックや試験用のロールを消す | 先に、IAM の画面で `auto-recipe-budget-test` から `auto-recipe-deny-bedrock` を外す。付いたままだと消せない。`auto-recipe-iam` も消すなら、`auto-recipe-budget` を先に消す |
