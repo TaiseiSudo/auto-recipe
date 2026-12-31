@@ -67,7 +67,7 @@ Amplify の作業では、質問に答えるだけのときも、先に `aws-amp
 
 - このリポジトリは公開。鍵、アカウント番号、メールアドレス、実データを、コード、Issue、PR、画像に載せない
 - `.env.local`、`.secrets/`、`amplify.local.json` などの鍵のファイルは読まない。要る値の名前は `.env.example` で確かめる
-- AWS の変更は CI だけが行う。IAM(`infra/iam.yaml`)だけは、マージの後に利用者が画面から適用する
+- AWS の変更は CI だけが行う。IAM(`infra/iam.yaml`)と予算の停止(`infra/budget.yaml`)だけは、マージの後に利用者が画面から適用する
 - Claude の AWS は、閲覧用の `claude-readonly` だけ。サインイン、プロファイルや認証の切り替え、`~/.config/claude-aws` の読み取りはしない。認証が切れたら `scripts/claude-aws-login.sh` を、権限が足りなければ `docs/setup.md` の手順を、利用者に頼む
 - AWS を変えるコマンドは、試しでも送らない。拒否の確認でも、存在しない名前でも、予行(`--dry-run`)でも同じ。断られることは、判定の計算(`aws iam simulate-principal-policy`)で確かめる
 - DB の変更は `migrations/` に新しいファイルを足す。適用済みのファイルは書き換えない
