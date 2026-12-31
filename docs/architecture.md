@@ -7,7 +7,7 @@
 
 ## つながり
 
-![ブラウザから CloudFront、Lambda、Data API、PostgreSQL の順につながり、Lambda は Better Auth、Bedrock、CloudWatch も呼ぶ構成図](images/architecture.png)
+![ブラウザから CloudFront、Lambda、Data API、PostgreSQL の順につながり、Lambda は Better Auth、Bedrock、CloudWatch も呼ぶ構成図](images/architecture.drawio.png)
 
 ## 使うもの
 
